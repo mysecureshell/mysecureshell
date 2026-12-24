@@ -8,6 +8,7 @@ description = "SFTP server and account policy for OpenSSH"
 [dependencies]
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4.6", features = ["derive"] }
 encoding_rs = "0.8"
 ipnet = "2.12"
 nix = { version = "0.31", features = ["fs", "poll", "signal", "user"] }

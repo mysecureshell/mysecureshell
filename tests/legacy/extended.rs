@@ -520,6 +520,7 @@ fn cli_diagnostics_and_legacy_stop_marker_are_observable() -> Result<()> {
         ("mysecureshell", &["--version"], "MySecureShell is version"),
         ("sftp-state", &["--help"], "Usage:"),
         ("sftp-user", &[], "Usage:"),
+        ("sftp-user", &["create", "--help"], "USERNAME"),
         ("sftp-kill", &[], "Usage:"),
         ("sftp-admin", &["--help"], "Usage:"),
         ("sftp-who", &["--help"], "Usage:"),
@@ -529,38 +530,46 @@ fn cli_diagnostics_and_legacy_stop_marker_are_observable() -> Result<()> {
     }
 
     for (program, flags, expected) in [
-        ("mysecureshell", &["--unknown"][..], "unknown option"),
-        ("mysecureshell", &["--config"], "requires a path"),
+        (
+            "mysecureshell",
+            &["--unknown"][..],
+            "unexpected argument '--unknown'",
+        ),
+        ("mysecureshell", &["--config"], "a value is required"),
         (
             "mysecureshell",
             &["--config", CONFIG, "--config", CONFIG],
-            "multiple configuration files",
+            "cannot be used multiple times",
         ),
-        ("mysecureshell", &["-c"], "requires a command"),
+        ("mysecureshell", &["-c"], "a value is required"),
         (
             "mysecureshell",
             &["--configtest", "-c", "sftp-server"],
-            "cannot run a session",
+            "cannot be used with",
         ),
         (
             "mysecureshell",
             &["--configtest", "--convert-config", CONFIG, "/tmp/test.yaml"],
-            "cannot be combined",
+            "cannot be used with",
         ),
         (
             "mysecureshell",
             &["--convert-config", CONFIG],
-            "requires a YAML destination",
+            "2 values required",
         ),
         (
             "mysecureshell",
             &["--convert-config", CONFIG, "/tmp/test.yaml", "extra"],
-            "exactly two paths",
+            "unexpected argument 'extra'",
         ),
         ("mysecureshell", &[], "Shell access is disabled"),
         ("mysecureshell", &["-c", "sftp-server"], "unprivileged user"),
-        ("sftp-state", &["something"], "usage:"),
-        ("sftp-verif", &["not-a-flag"], "usage:"),
+        ("sftp-state", &["something"], "invalid value 'something'"),
+        (
+            "sftp-verif",
+            &["not-a-flag"],
+            "unexpected argument 'not-a-flag'",
+        ),
         ("sftp-user", &["create", "-invalid"], "invalid account name"),
         (
             "sftp-user",
@@ -572,10 +581,18 @@ fn cli_diagnostics_and_legacy_stop_marker_are_observable() -> Result<()> {
             &["delete", "mss-unknown-user"],
             "account does not exist",
         ),
-        ("sftp-who", &["--while", "0"], "must be positive"),
-        ("sftp-who", &["--while", "invalid"], "invalid digit"),
-        ("sftp-who", &["--wrong"], "unknown option"),
-        ("sftp-user", &["list", "extra"], "usage:"),
+        ("sftp-who", &["--while", "0"], "invalid value '0'"),
+        (
+            "sftp-who",
+            &["--while", "invalid"],
+            "invalid value 'invalid'",
+        ),
+        ("sftp-who", &["--wrong"], "unexpected argument '--wrong'"),
+        (
+            "sftp-user",
+            &["list", "extra"],
+            "unexpected argument 'extra'",
+        ),
     ] {
         run_tool(program, flags, false, expected)?;
     }
@@ -637,6 +654,14 @@ fn cli_diagnostics_and_legacy_stop_marker_are_observable() -> Result<()> {
     run_tool("sftp-state", &["shutdown"], true, "Server is down")?;
     run_tool("sftp-state", &["force-reload"], true, "online")?;
     run_tool("sftp-state", &[], true, "Server is up")?;
+    let mut session = Client::connect(3)?;
+    let stopped = run_tool("sftp-state", &["stop", "-yes"], true, "Server is down");
+    run_tool("sftp-state", &["start"], true, "online")?;
+    stopped?;
+    ensure!(
+        session.receive().is_err(),
+        "legacy -yes did not close the active session"
+    );
     Ok(())
 }
 
@@ -768,8 +793,15 @@ fn online_and_offline_admin_responses_respect_role_and_os_permissions() -> Resul
             log_file.display()
         ),
     )?;
-    let admin =
-        remote_admin(b"unknown\nlist\nserver\nlog 15\nkill 2147483647\nserver stop\nquit\n")?;
+    let admin = remote_admin(
+        b"help\nunknown\nkill invalid\nlist\nserver\nlog 15\nkill 2147483647\nserver stop\nquit\n",
+    )?;
+    let stderr = String::from_utf8_lossy(&admin.stderr);
+    ensure!(
+        stderr.contains("unrecognized subcommand 'unknown'")
+            && stderr.contains("invalid value 'invalid'"),
+        "missing administrative command diagnostics: {stderr}"
+    );
     let stdout = String::from_utf8(admin.stdout)?;
     for expected in [
         "Commands:",
@@ -1162,7 +1194,7 @@ fn session_registry_lists_only_live_records_and_rechecks_runtime_permissions() -
             "wrong registry output: {listing}"
         );
         let mut watch = Command::new("/usr/bin/sftp-who")
-            .args(["--while", "1"])
+            .arg("--while")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;

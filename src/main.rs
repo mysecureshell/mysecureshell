@@ -2,17 +2,52 @@
 
 use std::{
     env,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
+use clap::{ArgAction, Parser};
 use mysecureshell::config::{Document, Identity, active_config};
 use nix::unistd::{Group, User, getegid, geteuid, getgid, getuid};
 
+#[derive(Parser)]
+#[command(
+    name = "mysecureshell",
+    about = "SFTP server and account policy for OpenSSH"
+)]
+struct Arguments {
+    /// Select a legacy or YAML configuration file.
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
+
+    /// Validate the configuration and print the effective account policy.
+    #[arg(long = "configtest", conflicts_with = "command")]
+    check: bool,
+
+    /// Convert a legacy configuration into a new YAML file.
+    #[arg(long, action = ArgAction::Set, num_args = 2, value_names = ["SOURCE", "DESTINATION"], conflicts_with_all = ["config", "check", "command"])]
+    convert_config: Option<Vec<PathBuf>>,
+
+    /// Run an OpenSSH subsystem or delegate the command to the configured shell.
+    #[arg(short = 'c', action = ArgAction::Set, value_name = "COMMAND", num_args = 1.., allow_hyphen_values = true)]
+    command: Option<Vec<OsString>>,
+
+    /// Accept the historical verbose flag.
+    #[arg(short = 'v', action = ArgAction::Count)]
+    verbose: u8,
+
+    /// Print the installed version.
+    #[arg(long)]
+    version: bool,
+}
+
 fn main() -> ExitCode {
-    if let Err(error) = run(env::args_os().skip(1)) {
+    if let Err(error) = run() {
+        if let Some(error) = error.downcast_ref::<clap::Error>() {
+            return mysecureshell::cli::report_error(error);
+        }
         eprintln!("mysecureshell: {error:#}");
         ExitCode::from(2)
     } else {
@@ -20,79 +55,32 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
+fn run() -> Result<()> {
     ensure!(
         getuid() == geteuid() && getgid() == getegid(),
         "mysecureshell must not be installed setuid or setgid"
     );
-    let mut args = args.peekable();
-    let mut config = None;
-    let mut check = false;
-    let mut command = None;
-    while let Some(argument) = args.next() {
-        match argument.to_str() {
-            Some("--config") => {
-                ensure!(config.is_none(), "multiple configuration files specified");
-                config = Some(PathBuf::from(
-                    args.next().context("--config requires a path")?,
-                ));
-            }
-            Some("--configtest") => check = true,
-            Some("-v") => {}
-            Some("--convert-config") => {
-                ensure!(
-                    !check && config.is_none(),
-                    "--convert-config cannot be combined with configuration selection"
-                );
-                let source = args
-                    .next()
-                    .context("--convert-config requires a legacy source")?;
-                let output = args
-                    .next()
-                    .context("--convert-config requires a YAML destination")?;
-                ensure!(
-                    args.next().is_none(),
-                    "--convert-config requires exactly two paths"
-                );
-                return Document::convert(Path::new(&source), Path::new(&output));
-            }
-            Some("-c") => {
-                let mut words = OsString::new();
-                for word in args.by_ref() {
-                    if !words.is_empty() {
-                        words.push(" ");
-                    }
-                    words.push(word);
-                }
-                ensure!(!words.is_empty(), "-c requires a command");
-                command = Some(words);
-                break;
-            }
-            Some("--help" | "-h") => {
-                print_help();
-                return Ok(());
-            }
-            Some("--version") => {
-                println!("MySecureShell is version {}", env!("CARGO_PKG_VERSION"));
-                return Ok(());
-            }
-            _ => bail!("unknown option {:?}", argument),
-        }
+    let args = Arguments::try_parse()?;
+    if args.version {
+        println!("MySecureShell is version {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
     }
-
-    ensure!(
-        command.is_none() || !check,
-        "--configtest cannot run a session"
-    );
-    let config = active_config(config.as_deref())?;
+    if let Some(paths) = args.convert_config.as_deref() {
+        let [source, output] = paths else {
+            anyhow::bail!("conversion requires exactly two paths");
+        };
+        return Document::convert(source, output);
+    }
+    let command = args.command.as_deref().map(join_command).transpose()?;
+    let config = active_config(args.config.as_deref())?;
     let identity = identity()?;
-    let document = if check {
+    let document = if args.check {
         Document::read(&config)?
     } else {
         Document::read_session(&config)?
     };
     let policy = document.evaluate(&identity)?;
-    if check {
+    if args.check {
         println!("--- {} ---", identity.user);
         policy.print(&mut std::io::stdout().lock())?;
         println!("Config is valid.");
@@ -116,6 +104,14 @@ fn run(args: impl Iterator<Item = OsString>) -> Result<()> {
         "account is disabled"
     );
     shell(&policy, command.as_deref())
+}
+
+fn join_command(words: &[OsString]) -> Result<OsString> {
+    let first = words
+        .iter()
+        .position(|word| !word.is_empty())
+        .context("-c requires a command")?;
+    Ok(words[first..].join(OsStr::new(" ")))
 }
 
 fn sftp_command(command: &std::ffi::OsStr) -> bool {
@@ -178,7 +174,7 @@ fn sftp_session(policy: &mysecureshell::config::Policy, identity: &Identity) -> 
 
 #[cfg(not(target_os = "linux"))]
 fn sftp_session(_policy: &mysecureshell::config::Policy, _identity: &Identity) -> Result<()> {
-    bail!("SFTP sessions require Linux");
+    anyhow::bail!("SFTP sessions require Linux");
 }
 
 fn identity() -> Result<Identity> {
@@ -213,15 +209,6 @@ fn identity() -> Result<Identity> {
         peer,
         server,
     })
-}
-
-fn print_help() {
-    println!(
-        "Usage: mysecureshell [--config FILE] --configtest
-       mysecureshell --convert-config SOURCE DESTINATION.yaml
-       mysecureshell [--config FILE] -c sftp-server
-       mysecureshell --version"
-    );
 }
 
 #[cfg(test)]

@@ -24,6 +24,10 @@ The Rust port ships `mysecureshell`, `sftp-who`, `sftp-state`, `sftp-admin`, `sf
 subsystem. Run the server as the authenticated, unprivileged user on Linux with
 `openat2` and PID file descriptor support.
 
+Use `--help` for any binary, `sftp-user <command> --help` for an account command,
+and `help` at the `sftp-admin` prompt. Pass OpenSSH options to `sftp-admin`
+before the destination.
+
 ```sh
 just check
 just integration

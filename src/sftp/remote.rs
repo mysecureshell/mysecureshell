@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
 use std::{
+    ffi::OsStr,
     fs::OpenOptions,
     io::{self, BufRead, Read, Seek, SeekFrom, Write},
     os::unix::fs::OpenOptionsExt,
@@ -8,6 +9,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
+use clap::{Parser, Subcommand, ValueEnum};
 
 use super::{
     Failure, STATUS, status,
@@ -116,11 +118,38 @@ fn request(
     }
 }
 
-pub fn client(args: &[String]) -> Result<()> {
-    if args.is_empty() || args.iter().any(|argument| argument == "--help") {
-        println!("Usage: sftp-admin [SSH options] USER@HOST");
-        return Ok(());
-    }
+#[derive(Parser)]
+#[command(
+    name = "sftp-admin",
+    no_binary_name = true,
+    about = "Remote administration commands"
+)]
+struct PromptArgs {
+    #[command(subcommand)]
+    action: PromptAction,
+}
+
+#[derive(Subcommand)]
+enum PromptAction {
+    /// List active sessions.
+    List,
+    /// Disconnect a session by PID, or use 0 for all sessions.
+    Kill { pid: u32 },
+    /// Show service status or request a state change.
+    Server { action: Option<ServerAction> },
+    /// Read the last BYTES bytes of the server log.
+    Log { bytes: u32 },
+    /// Close the administration session.
+    Quit,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ServerAction {
+    Start,
+    Stop,
+}
+
+pub fn client(args: &[impl AsRef<OsStr>]) -> Result<()> {
     let mut child = Command::new("ssh")
         .args([
             "-oForwardX11=no",
@@ -157,27 +186,34 @@ pub fn client(args: &[String]) -> Result<()> {
             if terminal.read_line(&mut command)? == 0 {
                 break;
             }
-            let words: Vec<_> = command.split_whitespace().collect();
-            let mut request = Reply::default();
-            match words.as_slice() {
-                ["quit"] => break,
-                ["list"] => request.byte(210),
-                ["kill", pid] => {
-                    request.byte(212);
-                    request.u32(pid.parse()?);
-                }
-                ["server"] => request.byte(214),
-                ["server", command @ ("start" | "stop")] => {
-                    request.byte(213);
-                    request.byte(u8::from(*command == "start"));
-                }
-                ["log", size] => {
-                    request.byte(216);
-                    request.u32(size.parse()?);
-                }
-                _ => {
-                    println!("Commands: list, kill PID, server [start|stop], log BYTES, quit");
+            if command.trim().is_empty() {
+                continue;
+            }
+            let action = match PromptArgs::try_parse_from(command.split_whitespace()) {
+                Ok(args) => args.action,
+                Err(error) => {
+                    error.print()?;
                     continue;
+                }
+            };
+            let mut request = Reply::default();
+            match action {
+                PromptAction::Quit => break,
+                PromptAction::List => request.byte(210),
+                PromptAction::Kill { pid } => {
+                    request.byte(212);
+                    request.u32(pid);
+                }
+                PromptAction::Server { action: None } => request.byte(214),
+                PromptAction::Server {
+                    action: Some(action),
+                } => {
+                    request.byte(213);
+                    request.byte(u8::from(matches!(action, ServerAction::Start)));
+                }
+                PromptAction::Log { bytes } => {
+                    request.byte(216);
+                    request.u32(bytes);
                 }
             }
             request.write(&mut out)?;

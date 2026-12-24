@@ -5,6 +5,9 @@ use std::{env, process::ExitCode};
 #[cfg(not(target_os = "linux"))]
 use anyhow::Result;
 
+#[cfg(target_os = "linux")]
+mod cli;
+
 #[derive(Clone, Copy)]
 pub enum Tool {
     Who,
@@ -16,7 +19,10 @@ pub enum Tool {
 }
 
 pub fn main(tool: Tool) -> ExitCode {
-    if let Err(error) = run(tool, env::args().skip(1).collect()) {
+    if let Err(error) = run(tool, env::args_os()) {
+        if let Some(error) = error.downcast_ref::<clap::Error>() {
+            return crate::cli::report_error(error);
+        }
         eprintln!("mysecureshell: {error:#}");
         ExitCode::from(1)
     } else {
@@ -25,20 +31,27 @@ pub fn main(tool: Tool) -> ExitCode {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn run(_tool: Tool, _arguments: Vec<String>) -> Result<()> {
+fn run(_tool: Tool, _arguments: impl Iterator<Item = std::ffi::OsString>) -> Result<()> {
     anyhow::bail!("MySecureShell administration requires Linux");
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::Tool;
+    use super::{
+        Tool,
+        cli::{
+            KillArgs, RemoteArgs, StateAction, StateArgs, UserAction, UserArgs, VerifyArgs, WhoArgs,
+        },
+    };
     use crate::{
         config::{Document, active_config},
         sftp, state,
     };
-    use anyhow::{Context, Result, bail, ensure};
+    use anyhow::{Context, Result, ensure};
+    use clap::Parser;
     use nix::unistd::{User, getuid};
     use std::{
+        ffi::OsString,
         fs,
         io::{self, IsTerminal, Write},
         os::unix::fs::MetadataExt,
@@ -50,50 +63,37 @@ mod linux {
 
     const SHELL: &str = "/usr/bin/mysecureshell";
 
-    pub fn run(tool: Tool, arguments: Vec<String>) -> Result<()> {
+    pub fn run(tool: Tool, arguments: impl Iterator<Item = OsString>) -> Result<()> {
         match tool {
-            Tool::Who => who(&arguments),
-            Tool::State => change_state(&arguments),
-            Tool::Kill => kill(&arguments),
-            Tool::User => user(&arguments),
-            Tool::Verify => verify(&arguments),
-            Tool::Admin => sftp::remote_client(&arguments),
+            Tool::Who => who(WhoArgs::try_parse_from(arguments)?),
+            Tool::State => {
+                let arguments = arguments.map(|argument| {
+                    if argument == "-yes" {
+                        OsString::from("--yes")
+                    } else {
+                        argument
+                    }
+                });
+                change_state(StateArgs::try_parse_from(arguments)?)
+            }
+            Tool::Kill => disconnect_sessions(&KillArgs::try_parse_from(arguments)?.target),
+            Tool::User => user(UserArgs::try_parse_from(arguments)?.action),
+            Tool::Verify => verify(VerifyArgs::try_parse_from(arguments)?.config.as_deref()),
+            Tool::Admin => sftp::remote_client(&RemoteArgs::try_parse_from(arguments)?.ssh),
         }
     }
 
-    fn who(args: &[String]) -> Result<()> {
-        let mut interval = None;
-        let mut only_pid = false;
-        let mut args = args.iter().peekable();
-        while let Some(argument) = args.next() {
-            match argument.as_str() {
-                "--sftp-kill" => only_pid = true,
-                "-v" => {}
-                "--while" => {
-                    let seconds = args
-                        .next_if(|argument| !argument.starts_with('-'))
-                        .map(|arg| arg.parse())
-                        .transpose()?
-                        .unwrap_or(1);
-                    ensure!(seconds > 0, "refresh interval must be positive");
-                    interval = Some(Duration::from_secs(seconds));
-                }
-                "-h" | "--help" => {
-                    println!("Usage: sftp-who [-v] [--while [seconds]]");
-                    return Ok(());
-                }
-                _ => bail!("unknown option {argument:?}"),
-            }
-        }
+    fn who(args: WhoArgs) -> Result<()> {
+        let interval = args.interval.map(Duration::from_secs);
         let path = active_config(None)?;
         Document::read(&path)?;
         loop {
             let sessions = state::sessions()?;
-            if !only_pid {
+            if !args.only_pid {
                 println!("--- {} clients ---", sessions.len());
             }
             for session in sessions {
-                if only_pid {
+                if args.only_pid {
                     println!("{} {}", session.pid, session.user);
                 } else {
                     let peer = session
@@ -118,23 +118,16 @@ mod linux {
         }
     }
 
-    fn change_state(args: &[String]) -> Result<()> {
-        let force = args.iter().any(|arg| arg == "-yes");
-        let commands: Vec<_> = args
-            .iter()
-            .map(String::as_str)
-            .filter(|arg| *arg != "-yes")
-            .collect();
-        match commands.as_slice() {
-            [] | ["status"] => println!(
+    fn change_state(args: StateArgs) -> Result<()> {
+        match args.action {
+            StateAction::Status => println!(
                 "Server is {}",
                 if state::is_stopped()? { "down" } else { "up" }
             ),
-            ["stop" | "shutdown" | "fullstop" | "restart" | "force-reload"] => {
-                let command = commands.first().context("missing state command")?;
+            StateAction::Stop | StateAction::FullStop | StateAction::Restart => {
                 state::set_stopped(true)?;
-                let restart = matches!(*command, "restart" | "force-reload");
-                if force || restart || *command == "fullstop" {
+                let restart = matches!(args.action, StateAction::Restart);
+                if args.force || restart || matches!(args.action, StateAction::FullStop) {
                     disconnect_sessions("all")?;
                 }
                 if restart {
@@ -144,26 +137,12 @@ mod linux {
                     println!("Server is down for new connections.");
                 }
             }
-            ["start" | "active"] => {
+            StateAction::Start => {
                 state::set_stopped(false)?;
                 println!("Server is now online.");
             }
-            ["-h" | "--help"] => {
-                println!("Usage: sftp-state [-yes] [status|start|stop|fullstop|restart]")
-            }
-            _ => bail!("usage: sftp-state [-yes] [status|start|stop|fullstop|restart]"),
         }
         Ok(())
-    }
-
-    fn kill(args: &[String]) -> Result<()> {
-        match args {
-            [name] if name != "--help" && name != "-h" => disconnect_sessions(name),
-            _ => {
-                println!("Usage: sftp-kill USERNAME|all");
-                Ok(())
-            }
-        }
     }
 
     fn disconnect_sessions(name: &str) -> Result<()> {
@@ -178,16 +157,8 @@ mod linux {
         Ok(())
     }
 
-    fn verify(args: &[String]) -> Result<()> {
-        if matches!(args, [help] if matches!(help.as_str(), "-h" | "--help")) {
-            println!("Usage: sftp-verif [--config FILE]");
-            return Ok(());
-        }
-        let path = match args {
-            [] => active_config(None)?,
-            [option, path] if option == "--config" => active_config(Some(Path::new(path)))?,
-            _ => bail!("usage: sftp-verif [--config FILE]"),
-        };
+    fn verify(config: Option<&Path>) -> Result<()> {
+        let path = active_config(config)?;
         println!("MySecureShell Verification Tool");
         for program in [
             "mysecureshell",
@@ -222,9 +193,9 @@ mod linux {
         Ok(())
     }
 
-    fn user(args: &[String]) -> Result<()> {
-        match args {
-            [command] if command == "list" => {
+    fn user(action: UserAction) -> Result<()> {
+        match &action {
+            UserAction::List => {
                 let users = fs::read_to_string("/etc/passwd")?;
                 for entry in users.lines() {
                     let Some((name, shell)) = entry.split_once(':').and_then(|(name, rest)| {
@@ -237,12 +208,12 @@ mod linux {
                     }
                 }
             }
-            [command, user] if matches!(command.as_str(), "create" | "delete") => {
+            UserAction::Create { user } | UserAction::Delete { user } => {
                 ensure!(getuid().is_root(), "account management requires root");
                 ensure!(!user.is_empty() && user.len() <= 32 && !user.starts_with('-')
                     && user.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')),
                     "invalid account name");
-                if command == "create" {
+                if matches!(action, UserAction::Create { .. }) {
                     let status = Command::new("/usr/sbin/useradd")
                         .args(["-m", "-s", SHELL, "--", user])
                         .status()?;
@@ -273,8 +244,6 @@ mod linux {
                     ensure!(status.success(), "userdel failed with {status}");
                 }
             }
-            [] | [_] => println!("Usage: sftp-user [list|create USERNAME|delete USERNAME]"),
-            _ => bail!("usage: sftp-user [list|create USERNAME|delete USERNAME]"),
         }
         Ok(())
     }

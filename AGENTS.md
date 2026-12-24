@@ -23,6 +23,8 @@
 - Unsafe Rust is forbidden on every target. Production code also forbids
   `.unwrap()`, `.expect()` and `panic!`. Propagate errors with `Result` or handle
   them explicitly. Test functions may use these assertion conveniences.
+- Define command-line interfaces and the `sftp-admin` prompt with Clap. Preserve
+  the OpenSSH `-c` command tail, SSH option forwarding and legacy command aliases.
 - Enforce wire, path and configuration limits before allocating or performing
   I/O. Preserve runtime ownership checks, file descriptor confinement through
   `openat2`, and PID identity checks before signalling through a PID file

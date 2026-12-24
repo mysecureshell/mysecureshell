@@ -16,6 +16,15 @@ fn administration_client_distinguishes_denial_disconnect_and_unexpected_reply() 
         &ssh,
         r#"#!/bin/sh
 set -eu
+# Check that the CLI has left the OpenSSH arguments and their boundaries intact.
+shift 4
+test "$#" -eq 6
+test "$1" = -p
+test "$2" = 22223
+test "$3" = -o
+test "$4" = 'UserKnownHostsFile=fixture file'
+test "$5" = fixture
+test "$6" = sftp
 # Consume the version request before replying.
 /bin/dd bs=1 count=9 of=/dev/null 2>/dev/null
 /bin/cat "$MSS_ADMIN_TEST_HELLO"
@@ -69,7 +78,13 @@ exit "$MSS_ADMIN_TEST_EXIT"
         }
         fs::write(&commands, format!("{command}\n"))?;
         let result = Command::new(env!("CARGO_BIN_EXE_sftp-admin"))
-            .arg("fixture")
+            .args([
+                "-p",
+                "22223",
+                "-o",
+                "UserKnownHostsFile=fixture file",
+                "fixture",
+            ])
             .env("PATH", fixture.path())
             .env("MSS_ADMIN_TEST_HELLO", &hello)
             .env("MSS_ADMIN_TEST_REPLY", &reply)

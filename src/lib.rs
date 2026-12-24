@@ -2,6 +2,7 @@
 
 //! MySecureShell's configuration and SFTP session implementation.
 
+pub mod cli;
 pub mod config;
 
 #[cfg(target_os = "linux")]
