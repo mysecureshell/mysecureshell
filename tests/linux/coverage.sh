@@ -22,4 +22,7 @@ ignore='(^|/)tests(/|\.rs$)'
 mkdir -p /coverage
 cargo llvm-cov report --ignore-filename-regex "$ignore" --lcov --output-path /coverage/lcov.info
 cargo llvm-cov report --ignore-filename-regex "$ignore" --html --output-dir /coverage
+# The runner uploads these reports as an unprivileged user outside the container.
+chmod a+r /coverage/lcov.info
+chmod -R a+rX /coverage/html
 cargo llvm-cov report --ignore-filename-regex "$ignore" --show-missing-lines --fail-under-lines 95
