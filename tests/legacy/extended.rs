@@ -275,6 +275,11 @@ fn restrictions_apply_to_handles_paths_extensions_and_limits() -> Result<()> {
         sftp.request(11, &string(b".")?)?.status()? == 4,
         "open handle limit ignored"
     );
+    ensure!(
+        sftp.open_request("over-limit.txt", true, false)?.status()? == 4
+            && !fixture.path("over-limit.txt").exists(),
+        "exceeding the handle limit created a file"
+    );
     sftp.request(4, &write)?.success()?;
     sftp.request(4, &directory)?.success()?;
     sftp.request(4, &read)?.success()?;
@@ -322,6 +327,89 @@ fn restrictions_apply_to_handles_paths_extensions_and_limits() -> Result<()> {
     ensure!(
         sftp.request(17, &[])?.status()? == 5,
         "incomplete STAT accepted"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the isolated Linux/OpenSSH integration fixture"]
+fn connection_quotas_distinguish_server_account_and_source_address() -> Result<()> {
+    require_fixture()?;
+    let _config = TempConfig::new()?;
+    let alternate = "127.0.0.2";
+
+    for (directive, denied_user, denied_source, allowed_user, allowed_source) in [
+        ("LimitConnectionByUser", "test", alternate, "test2", HOST),
+        ("LimitConnectionByIP", "test2", HOST, "test", alternate),
+        ("LimitConnection", "test2", alternate, "test2", alternate),
+    ] {
+        let total = directive == "LimitConnection";
+        fs::write(CONFIG, format!("VirtualChroot true\n{directive} 1\n"))?;
+        let active = Client::connect(3)?;
+        ensure!(
+            Client::connect_from(3, denied_user, denied_source).is_err(),
+            "{directive} allowed {denied_user} at {denied_source}"
+        );
+        if !total {
+            let mut independent = Client::connect_from(3, allowed_user, allowed_source)?;
+            ensure!(
+                independent.realpath(".")? == "/",
+                "{directive} blocked an independent session"
+            );
+        }
+        drop(active);
+        let mut after_close = Client::connect_from(3, denied_user, denied_source)?;
+        ensure!(
+            after_close.realpath(".")? == "/",
+            "{directive} did not release a closed session"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the isolated Linux/OpenSSH integration fixture"]
+fn access_policy_blocks_data_operations_and_preserves_existing_files() -> Result<()> {
+    let fixture = Sandbox::new("DisableReadFile true\nDisableWriteFile true\nDisableReadDir true")?;
+    let existing = fixture.path("original.txt");
+    let account = User::from_name("test")?.context("no fixture account")?;
+    fs::write(&existing, b"preserve this")?;
+    chown(&existing, Some(account.uid), Some(account.gid))?;
+    fs::set_permissions(&existing, fs::Permissions::from_mode(0o644))?;
+    let mut client = Client::connect(5)?;
+    for (name, write) in [
+        ("original.txt", false),
+        ("original.txt", true),
+        ("new.txt", true),
+    ] {
+        ensure!(
+            client.open_request(name, write, false)?.status()? == 3,
+            "open policy accepted {name} with write={write}"
+        );
+    }
+    ensure!(
+        client.request(11, &string(b".")?)?.status()? == 3,
+        "directory listing was allowed"
+    );
+    let path = string(b"original.txt")?;
+    let mut hardlink = path.clone();
+    hardlink.extend(string(b"hard.txt")?);
+    ensure!(
+        extension(&mut client, b"hardlink@openssh.com", &hardlink)?.status()? == 3,
+        "read/write policy allowed a hardlink"
+    );
+    let mut truncate = 1_u32.to_be_bytes().to_vec();
+    truncate.push(1);
+    truncate.extend(0_u64.to_be_bytes());
+    ensure!(
+        set_attrs(&mut client, 9, &path, &truncate)?.status()? == 3,
+        "write policy allowed truncation via SETSTAT"
+    );
+    ensure!(
+        fs::read(&existing)? == b"preserve this"
+            && !fixture.path("hard.txt").exists()
+            && !fixture.path("new.txt").exists(),
+        "denied operations changed the directory"
     );
     Ok(())
 }
@@ -665,7 +753,7 @@ fn online_and_offline_admin_responses_respect_role_and_os_permissions() -> Resul
     let initial = fs::read_to_string(CONFIG)?;
     let log_file = fixture.path("events.log");
     let user = User::from_name("test")?.context("no fixture account")?;
-    fs::write(&log_file, b"recorded event\n")?;
+    fs::write(&log_file, b"earlier event\nrecorded event\n")?;
     chown(&log_file, Some(user.uid), Some(user.gid))?;
     fs::set_permissions(&log_file, fs::Permissions::from_mode(0o640))?;
 
@@ -675,10 +763,13 @@ fn online_and_offline_admin_responses_respect_role_and_os_permissions() -> Resul
     );
     fs::write(
         CONFIG,
-        format!("{initial}\nIsAdmin true\nLogFile {}\n", log_file.display()),
+        format!(
+            "{initial}\nLogLevel 0\n<User test>\nIsAdmin true\nLogFile {}\n</User>\n<User test2>\nHome /home/test2\n</User>\n",
+            log_file.display()
+        ),
     )?;
     let admin =
-        remote_admin(b"unknown\nlist\nserver\nlog 4096\nkill 2147483647\nserver stop\nquit\n")?;
+        remote_admin(b"unknown\nlist\nserver\nlog 15\nkill 2147483647\nserver stop\nquit\n")?;
     let stdout = String::from_utf8(admin.stdout)?;
     for expected in [
         "Commands:",
@@ -693,6 +784,10 @@ fn online_and_offline_admin_responses_respect_role_and_os_permissions() -> Resul
             "missing {expected}: {stdout}"
         );
     }
+    ensure!(
+        !stdout.contains("earlier event"),
+        "administration returned more than the requested log tail"
+    );
 
     let mut existing = Client::connect(3)?;
     let admin = remote_admin(b"kill 0\nquit\n")?;
@@ -702,15 +797,46 @@ fn online_and_offline_admin_responses_respect_role_and_os_permissions() -> Resul
     );
     ensure!(existing.receive().is_err(), "session was not disconnected");
 
+    let mut other = Client::connect_from(3, "test2", HOST)?;
+    let listing = run_tool("sftp-who", &["--sftp-kill"], true, " test2")?;
+    let pid = listing
+        .lines()
+        .find_map(|line| line.strip_suffix(" test2"))
+        .context("other session was not listed")?;
+    let admin = remote_admin(format!("kill {pid}\nquit\n").as_bytes())?;
+    ensure!(
+        admin.status.success()
+            && String::from_utf8_lossy(&admin.stdout).contains("Permission denied"),
+        "administrator process was able to disconnect another UID"
+    );
+    ensure!(
+        other.realpath(".")? == "/",
+        "the other account lost its session"
+    );
+    drop(other);
+
+    fs::write(
+        CONFIG,
+        format!("{initial}\nIsAdmin true\nLogLevel 0\nLogFile /dev/null\n"),
+    )?;
+    let admin = remote_admin(b"log 1\nquit\n")?;
+    ensure!(
+        admin.status.success()
+            && String::from_utf8_lossy(&admin.stdout).contains("Permission denied"),
+        "remote administrator accepted a nonregular log"
+    );
+
     run_tool("sftp-state", &["stop"], true, "Server is down")?;
     fs::write(CONFIG, format!("{initial}\nIsSimpleAdmin true\n"))?;
-    let admin = remote_admin(b"server\nlog 10\n")?;
+    let admin = remote_admin(b"server\nlog 10\nkill 0\nserver start\n")?;
+    let still_stopped = run_tool("sftp-state", &["status"], true, "Server is down");
     run_tool("sftp-state", &["start"], true, "online")?;
+    still_stopped?;
     let stdout = String::from_utf8(admin.stdout)?;
     ensure!(
         admin.status.success()
             && stdout.contains("Server is offline.")
-            && stdout.contains("Operation unsupported"),
+            && stdout.matches("Operation unsupported").count() == 3,
         "wrong read-only admin response: {stdout}"
     );
     Ok(())
@@ -765,23 +891,35 @@ fn session_lifetime_and_logging_use_the_selected_policy() -> Result<()> {
     )?;
     ensure!(Client::connect(3).is_err(), "nonregular log accepted");
 
-    fs::write(CONFIG, config.replace("LogSyslog true", "LogLevel 0"))?;
-    let local = Command::new("/usr/sbin/runuser")
-        .args([
-            "-u",
-            "test",
-            "--",
-            "/usr/bin/mysecureshell",
-            "-c",
-            "sftp-server",
-        ])
-        .env_remove("SSH_CONNECTION")
-        .stdin(Stdio::null())
-        .output()?;
+    let local_subsystem = || {
+        Command::new("/usr/sbin/runuser")
+            .args([
+                "-u",
+                "test",
+                "--",
+                "/usr/bin/mysecureshell",
+                "-c",
+                "sftp-server",
+            ])
+            .env_remove("SSH_CONNECTION")
+            .stdin(Stdio::null())
+            .output()
+    };
+    let without_syslog = config.replace("LogSyslog true", "LogLevel 0");
+    fs::write(CONFIG, &without_syslog)?;
+    let local = local_subsystem()?;
     ensure!(
         local.status.success() && local.stdout.is_empty(),
         "local subsystem failed without an SSH peer: {}",
         String::from_utf8_lossy(&local.stderr)
+    );
+    fs::write(CONFIG, without_syslog.replace("2099-01-02", "2000-01-02"))?;
+    let expired = local_subsystem()?;
+    ensure!(
+        !expired.status.success()
+            && expired.stdout.is_empty()
+            && String::from_utf8_lossy(&expired.stderr).contains("account is expired"),
+        "expired account was not rejected by the SFTP subsystem"
     );
     Ok(())
 }

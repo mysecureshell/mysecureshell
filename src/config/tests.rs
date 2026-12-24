@@ -163,6 +163,27 @@ fn virtual_host_matches_resolved_local_address() {
 }
 
 #[test]
+fn address_only_virtual_host_applies_on_each_local_port() {
+    let document = legacy("<VirtualHost 127.0.0.1>\nDisableAccount true\n</VirtualHost>").unwrap();
+    let mut account = identity();
+    for (address, should_match) in [
+        ("127.0.0.1:22", true),
+        ("127.0.0.1:2222", true),
+        ("127.0.0.2:22", false),
+    ] {
+        account.server = Some(address.parse().unwrap());
+        assert_eq!(
+            document
+                .evaluate(&account)
+                .unwrap()
+                .flag(OptionName::DisableAccount),
+            should_match,
+            "{address}"
+        );
+    }
+}
+
+#[test]
 fn ip_range_and_virtual_host_reject_invalid_selectors() {
     assert!(
         parse_ip_range("192.0.2.1")

@@ -60,7 +60,7 @@ PubkeyAuthentication yes
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
-AllowUsers test
+AllowUsers test test2
 DisableForwarding yes
 Subsystem sftp /usr/bin/mysecureshell -c sftp-server
 CONFIG

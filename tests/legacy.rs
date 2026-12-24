@@ -593,7 +593,11 @@ struct Client {
 
 impl Client {
     fn connect(version: u32) -> Result<Self> {
-        let mut client = Self::start()?;
+        Self::connect_from(version, "test", HOST)
+    }
+
+    fn connect_from(version: u32, account: &str, source: &str) -> Result<Self> {
+        let mut client = Self::start_from(account, source)?;
         client.send(1, &version.to_be_bytes())?;
         let mut message = client.receive()?;
         let negotiated = message.decoder().u32()?;
@@ -606,12 +610,18 @@ impl Client {
     }
 
     fn start() -> Result<Self> {
+        Self::start_from("test", HOST)
+    }
+
+    fn start_from(account: &str, source: &str) -> Result<Self> {
         let mut child = Command::new("ssh")
             .args([
                 "-F",
                 "/dev/null",
                 "-p",
                 PORT,
+                "-b",
+                source,
                 "-o",
                 "BatchMode=yes",
                 "-o",
@@ -625,7 +635,7 @@ impl Client {
                 "-i",
                 "/var/lib/mss-rust-test/id_ed25519",
                 "-s",
-                &format!("test@{HOST}"),
+                &format!("{account}@{HOST}"),
                 "sftp",
             ])
             .stdin(Stdio::piped())

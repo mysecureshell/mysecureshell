@@ -119,3 +119,11 @@ fn throttling_does_not_wait_beyond_the_session_deadline() {
         io::ErrorKind::TimedOut
     );
 }
+
+#[test]
+fn global_rate_caps_chunks_even_without_a_per_session_limit() {
+    let (stream, _peer) = UnixStream::pair().unwrap();
+    let mut transport = Transport::new(stream.into(), None, None, (0, 10)).unwrap();
+    assert!(transport.nanos_per_byte >= 100_000_000);
+    assert_eq!(transport.write(b"limited chunk").unwrap(), 1);
+}

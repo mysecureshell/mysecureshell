@@ -138,3 +138,37 @@ fn configured_profiles_apply_to_each_path_operation() {
         io::ErrorKind::PermissionDenied
     );
 }
+
+#[test]
+fn confined_home_uses_absolute_paths_without_exposing_other_homes() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let outside = fixture.path().join("other-home.txt");
+    fs::write(&outside, b"another account").unwrap();
+    fs::write(home.join("own.txt"), b"own data").unwrap();
+    std::os::unix::fs::symlink(&outside, home.join("outside-link")).unwrap();
+    let policy = crate::tests::policy(&home, "StayAtHome true").unwrap();
+    let files = Filesystem::new(&policy).unwrap();
+
+    let own = home.join("own.txt");
+    let relative = files.path(own.as_os_str().as_bytes(), &policy).unwrap();
+    assert_eq!(
+        files.realpath(&relative, &policy).unwrap(),
+        own.as_os_str().as_bytes()
+    );
+    assert_eq!(
+        files
+            .path(outside.as_os_str().as_bytes(), &policy)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(
+        files
+            .readlink(Path::new("outside-link"), &policy)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+}
