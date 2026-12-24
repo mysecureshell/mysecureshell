@@ -93,7 +93,9 @@ jobs:
       - name: Run integration tests
         run: |
           cd tests
-          sudo -E mvn -B clean package
+          # The runner's sudo does not support preserving the entire environment.
+          sudo env serverHost="$serverHost" serverUser="$serverUser" serverPassword="$serverPassword" \
+            mvn -B clean package
 
       - name: Verify log files
         run: |
