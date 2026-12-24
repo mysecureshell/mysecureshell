@@ -1,14 +1,19 @@
 package mysecureshell.tests.utils;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.logging.Logger;
 
 import org.junit.Assert;
 
-import ch.ethz.ssh2.Connection;
-import ch.ethz.ssh2.Session;
+import com.jcraft.jsch.ChannelSubsystem;
+import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.JSchException;
+import com.jcraft.jsch.Session;
+
 import ch.ethz.ssh2.sftp.Packet;
 
 public class SftpConnection
@@ -16,8 +21,8 @@ public class SftpConnection
 	public static int protocolVersion = 3;
 	
 	private static Logger	log = Logger.getLogger("SftpConnection");
-	private Connection	connection = null;
-	private Session		session = null;
+	private Session		connection = null;
+	private ChannelSubsystem session = null;
 	public InputStream	is = null;
 	public InputStream	isErr = null;
 	public OutputStream	os = null;
@@ -25,46 +30,72 @@ public class SftpConnection
 	public SftpConnection(String host, String user, String pass) throws IOException
 	{
 		log.info("Connecting to " + host + " ...");
-		connection = new Connection(host);
-		connection.connect();
-		Assert.assertTrue("Error during authentification", connection.authenticateWithPassword(user, pass));
-		session = connection.openSession();
-		Assert.assertNotNull(session);
-		session.startSubSystem("sftp");
-		is = session.getStdout();
-		Assert.assertNotNull(is);
-		isErr = session.getStderr();
-		Assert.assertNotNull(isErr);
-		os = session.getStdin();
-		Assert.assertNotNull(os);
+		JSch client = new JSch();
+		String knownHosts = System.getenv("serverKnownHosts");
+		if (knownHosts == null)
+			knownHosts = new File(System.getProperty("user.home"), ".ssh/known_hosts").getPath();
+
+		try
+		{
+			client.setKnownHosts(knownHosts);
+			connection = client.getSession(user, host);
+			connection.setConfig("StrictHostKeyChecking", "yes");
+			connection.setConfig("PreferredAuthentications", "password");
+			connection.setPassword(pass.getBytes(StandardCharsets.UTF_8));
+			connection.connect(10000);
+
+			session = (ChannelSubsystem) connection.openChannel("subsystem");
+			session.setSubsystem("sftp");
+			session.setWantReply(true);
+			is = session.getInputStream();
+			isErr = session.getExtInputStream();
+			os = session.getOutputStream();
+			session.connect(10000);
+		}
+		catch (JSchException e)
+		{
+			disconnect();
+			throw new IOException("Could not open SFTP session to " + host, e);
+		}
+		catch (IOException e)
+		{
+			disconnect();
+			throw e;
+		}
 	}
-	
+
 	public void closeConnection() throws IOException
 	{
-		if (is != null)
+		try
 		{
-			Assert.assertEquals("Has " + is.available() +" bytes availabe", is.available(), 0);
-			is = null;
+			if (is != null)
+				Assert.assertEquals("Unexpected data on the SFTP stream", 0, is.available());
+			if (isErr != null)
+				Assert.assertEquals("Unexpected data on the SSH error stream", 0, isErr.available());
 		}
-		if (isErr != null)
+		finally
 		{
-			Assert.assertEquals("Has " + isErr.available() +" bytes availabe", isErr.available(), 0);
-			isErr = null;
+			disconnect();
 		}
+	}
+
+	private void disconnect()
+	{
 		if (session != null)
 		{
-			log.info("Closing session...");
-			session.close();
+			session.disconnect();
 			session = null;
 		}
 		if (connection != null)
 		{
-			log.info("Closing connection...");
-			connection.close();
+			connection.disconnect();
 			connection = null;
 		}
+		is = null;
+		isErr = null;
+		os = null;
 	}
-	
+
 	private void sendMessage(int type, int requestId, byte[] msg, int off, int len) throws IOException
 	{
 		int	msglen = len + 1;

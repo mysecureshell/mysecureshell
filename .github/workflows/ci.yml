@@ -81,21 +81,17 @@ jobs:
       - name: Start SSH server
         run: |
           sudo mkdir -p /run/sshd
-          sudo sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config
-          sudo sed -i 's/^#\?ChallengeResponseAuthentication.*/ChallengeResponseAuthentication no/' /etc/ssh/sshd_config
-          # Enable legacy algorithms for compatibility with ganymed-ssh2 test library
-          echo 'KexAlgorithms +diffie-hellman-group1-sha1,diffie-hellman-group14-sha1' | sudo tee -a /etc/ssh/sshd_config
-          echo 'HostKeyAlgorithms +ssh-rsa' | sudo tee -a /etc/ssh/sshd_config
-          echo 'PubkeyAcceptedAlgorithms +ssh-rsa' | sudo tee -a /etc/ssh/sshd_config
           sudo ssh-keygen -A
-          sudo /usr/sbin/sshd
+          sudo /usr/sbin/sshd -o PasswordAuthentication=yes
+          host_key=$(cat /etc/ssh/ssh_host_ed25519_key.pub)
+          printf '%s %s\n' "$serverHost" "$host_key" > "$RUNNER_TEMP/mysecureshell_known_hosts"
 
       - name: Run integration tests
         run: |
           cd tests
           # The runner's sudo does not support preserving the entire environment.
           sudo env serverHost="$serverHost" serverUser="$serverUser" serverPassword="$serverPassword" \
-            mvn -B clean package
+            serverKnownHosts="$RUNNER_TEMP/mysecureshell_known_hosts" mvn -B clean package
 
       - name: Verify log files
         run: |
