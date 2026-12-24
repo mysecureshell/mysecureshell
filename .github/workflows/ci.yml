@@ -12,7 +12,8 @@ on:
 
 env:
   LANG: "en_US.UTF-8"
-  serverHost: "localhost"
+  serverHost: "127.0.0.1"
+  serverPort: "22222"
   serverUser: "test"
   serverPassword: "test"
 
@@ -81,18 +82,37 @@ jobs:
       - name: Start SSH server
         run: |
           sudo mkdir -p /run/sshd
-          sudo ssh-keygen -A
-          sudo /usr/sbin/sshd -o PasswordAuthentication=yes
-          host_key=$(cat /etc/ssh/ssh_host_ed25519_key.pub)
-          printf '%s %s\n' "$serverHost" "$host_key" > "$RUNNER_TEMP/mysecureshell_known_hosts"
+          host_key="$RUNNER_TEMP/mysecureshell_host_key"
+          sshd_config="$RUNNER_TEMP/mysecureshell_sshd_config"
+          ssh-keygen -q -t ed25519 -N '' -f "$host_key"
+          cat > "$sshd_config" <<EOF
+          ListenAddress $serverHost
+          Port $serverPort
+          HostKey $host_key
+          PidFile $RUNNER_TEMP/mysecureshell_sshd.pid
+          PasswordAuthentication yes
+          PermitRootLogin no
+          UsePAM yes
+          Subsystem sftp /usr/lib/openssh/sftp-server
+          EOF
+          sudo /usr/sbin/sshd -f "$sshd_config" -E "$RUNNER_TEMP/mysecureshell_sshd.log"
+          printf '[%s]:%s %s\n' "$serverHost" "$serverPort" "$(cat "$host_key.pub")" \
+            > "$RUNNER_TEMP/mysecureshell_known_hosts"
 
       - name: Run integration tests
         timeout-minutes: 5
         run: |
           cd tests
           # The runner's sudo does not support preserving the entire environment.
-          sudo env serverHost="$serverHost" serverUser="$serverUser" serverPassword="$serverPassword" \
-            serverKnownHosts="$RUNNER_TEMP/mysecureshell_known_hosts" mvn -B clean package
+          sudo env serverHost="$serverHost" serverPort="$serverPort" serverUser="$serverUser" \
+            serverPassword="$serverPassword" serverKnownHosts="$RUNNER_TEMP/mysecureshell_known_hosts" \
+            mvn -B clean package
+
+      - name: Show test SSH server log on failure
+        if: failure()
+        run: |
+          sshd_log="$RUNNER_TEMP/mysecureshell_sshd.log"
+          if [ -f "$sshd_log" ]; then sudo cat "$sshd_log"; fi
 
       - name: Verify log files
         run: |

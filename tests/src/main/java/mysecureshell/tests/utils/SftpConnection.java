@@ -31,6 +31,8 @@ public class SftpConnection
 	{
 		log.info("Connecting to " + host + " ...");
 		JSch client = new JSch();
+		String configuredPort = System.getenv("serverPort");
+		int port = configuredPort == null ? 22 : Integer.parseInt(configuredPort);
 		String knownHosts = System.getenv("serverKnownHosts");
 		if (knownHosts == null)
 			knownHosts = new File(System.getProperty("user.home"), ".ssh/known_hosts").getPath();
@@ -38,7 +40,7 @@ public class SftpConnection
 		try
 		{
 			client.setKnownHosts(knownHosts);
-			connection = client.getSession(user, host);
+			connection = client.getSession(user, host, port);
 			connection.setConfig("StrictHostKeyChecking", "yes");
 			connection.setConfig("PreferredAuthentications", "password");
 			connection.setPassword(pass.getBytes(StandardCharsets.UTF_8));
