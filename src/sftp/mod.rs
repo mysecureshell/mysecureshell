@@ -25,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bitflags::bitflags;
 use nix::unistd::{Gid, Group, Uid, User};
 use rustix::fs::{
     Dir, FileType, Mode, OFlags, Stat, Timestamps, fchmod, fchown, fstat, fstatvfs, futimens,
@@ -660,23 +661,14 @@ impl Session<'_> {
         let requested = self.request_attributes(packet)?;
         packet.end()?;
         let handle = self.handles.get(&key).ok_or(Failure::InvalidHandle)?;
-        let (metadata, path, acl) = match handle {
-            OpenHandle::File { file, path, .. } => {
-                let stat = fstat(file)?;
-                let acl = attrs::wants_acl(requested)
-                    .then(|| attrs::read_acl(file, &stat))
-                    .transpose()?;
-                (stat, path, acl)
-            }
-            OpenHandle::Directory { directory, path } => {
-                let fd = directory.fd()?;
-                let stat = fstat(fd)?;
-                let acl = attrs::wants_acl(requested)
-                    .then(|| attrs::read_acl(fd, &stat))
-                    .transpose()?;
-                (stat, path, acl)
-            }
+        let (fd, path) = match handle {
+            OpenHandle::File { file, path, .. } => (file.as_fd(), path),
+            OpenHandle::Directory { directory, path } => (directory.fd()?, path),
         };
+        let metadata = fstat(fd)?;
+        let acl = attrs::wants_acl(requested)
+            .then(|| attrs::read_acl(fd, &metadata))
+            .transpose()?;
         let name = path.file_name().map_or(b"".as_slice(), OsStrExt::as_bytes);
         let mut reply = Reply::new(ATTRS, id);
         attrs::encode(
@@ -1085,51 +1077,83 @@ struct OpenRequest {
     text: bool,
 }
 
+bitflags! {
+    struct LegacyOpenFlags: u32 {
+        const READ = 0x01;
+        const WRITE = 0x02;
+        const APPEND = 0x04;
+        const CREATE = 0x08;
+        const TRUNCATE = 0x10;
+        const EXCLUSIVE = 0x20;
+        const TEXT = 0x40;
+    }
+
+    struct OpenAccess: u32 {
+        const READ_DATA = 0x01;
+        const WRITE_DATA = 0x02;
+        const APPEND_DATA = 0x04;
+    }
+
+    struct OpenFlags: u32 {
+        const DISPOSITION_MASK = 0x07;
+        const APPEND_DATA = 0x08;
+        const APPEND_DATA_ATOMIC = 0x10;
+        const TEXT = 0x20;
+    }
+}
+
+const CREATE_NEW: u32 = 0;
+const CREATE_TRUNCATE: u32 = 1;
+const OPEN_EXISTING: u32 = 2;
+const OPEN_OR_CREATE: u32 = 3;
+const TRUNCATE_EXISTING: u32 = 4;
+
 impl OpenRequest {
     fn parse(access: Option<u32>, request: u32) -> Response<Self> {
         let (read, write, flags, text) = if let Some(access) = access {
-            let disposition = match request & 7 {
-                0 => OFlags::CREATE | OFlags::EXCL,
-                1 => OFlags::CREATE | OFlags::TRUNC,
-                2 => OFlags::empty(),
-                3 => OFlags::CREATE,
-                4 => OFlags::TRUNC | OFlags::CREATE | OFlags::EXCL,
+            let disposition = match request & OpenFlags::DISPOSITION_MASK.bits() {
+                CREATE_NEW => OFlags::CREATE | OFlags::EXCL,
+                CREATE_TRUNCATE => OFlags::CREATE | OFlags::TRUNC,
+                OPEN_EXISTING => OFlags::empty(),
+                OPEN_OR_CREATE => OFlags::CREATE,
+                TRUNCATE_EXISTING => OFlags::TRUNC | OFlags::CREATE | OFlags::EXCL,
                 _ => return Err(Failure::Malformed),
             };
-            if request & !0x3f != 0 {
-                return Err(Failure::Unsupported);
-            }
-            let append = if request & 0x18 != 0 || access & 4 != 0 {
+            let request = OpenFlags::from_bits(request).ok_or(Failure::Unsupported)?;
+            // Only data access permissions influence the opened descriptor.
+            let access = OpenAccess::from_bits_truncate(access);
+            let append = if request
+                .intersects(OpenFlags::APPEND_DATA | OpenFlags::APPEND_DATA_ATOMIC)
+                || access.contains(OpenAccess::APPEND_DATA)
+            {
                 OFlags::APPEND
             } else {
                 OFlags::empty()
             };
             (
-                access & 1 != 0,
-                access & 6 != 0,
+                access.contains(OpenAccess::READ_DATA),
+                access.intersects(OpenAccess::WRITE_DATA | OpenAccess::APPEND_DATA),
                 disposition | append,
-                request & 0x20 != 0,
+                request.contains(OpenFlags::TEXT),
             )
         } else {
-            if request & !0x7f != 0 {
-                return Err(Failure::Unsupported);
-            }
+            let request = LegacyOpenFlags::from_bits(request).ok_or(Failure::Unsupported)?;
             let mut flags = OFlags::empty();
             for (bit, flag) in [
-                (4, OFlags::APPEND),
-                (8, OFlags::CREATE),
-                (16, OFlags::TRUNC),
-                (32, OFlags::EXCL),
+                (LegacyOpenFlags::APPEND, OFlags::APPEND),
+                (LegacyOpenFlags::CREATE, OFlags::CREATE),
+                (LegacyOpenFlags::TRUNCATE, OFlags::TRUNC),
+                (LegacyOpenFlags::EXCLUSIVE, OFlags::EXCL),
             ] {
-                if request & bit != 0 {
+                if request.contains(bit) {
                     flags |= flag;
                 }
             }
             (
-                request & 1 != 0,
-                request & 2 != 0,
+                request.contains(LegacyOpenFlags::READ),
+                request.contains(LegacyOpenFlags::WRITE),
                 flags,
-                request & 0x40 != 0,
+                request.contains(LegacyOpenFlags::TEXT),
             )
         };
         if !(read || write)

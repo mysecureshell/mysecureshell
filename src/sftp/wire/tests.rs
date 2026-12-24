@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
+use proptest::prelude::*;
+
 use super::*;
 
 #[test]
@@ -113,4 +115,64 @@ fn rejected_field_keeps_the_existing_frame_bytes() {
     assert!(reply.string_with(1, |_| Ok(2)).is_err());
     assert!(reply.set_u32(2, 0).is_err());
     assert_eq!(reply.payload(), original);
+}
+
+proptest! {
+    #[test]
+    fn bounded_data_frames_round_trip(
+        kind in any::<u8>(),
+        id in any::<u32>(),
+        payload in prop_oneof![
+            Just(Vec::new()),
+            prop::collection::vec(any::<u8>(), 1..=1024),
+            Just(vec![0xa5; MAX_DATA]),
+        ],
+        extra_capacity in 0..=32_usize,
+    ) {
+        let mut reply = Reply::new(kind, id);
+        let capacity = (payload.len() + extra_capacity).min(MAX_DATA);
+        reply.string_with(capacity, |buffer| {
+            buffer[..payload.len()].copy_from_slice(&payload);
+            Ok(payload.len())
+        })?;
+
+        let mut encoded = Vec::new();
+        reply.write(&mut encoded)?;
+        let mut input = encoded.as_slice();
+        let mut decoded = vec![0xff; 64];
+        prop_assert!(read_frame(&mut input, &mut decoded)?);
+        prop_assert!(input.is_empty());
+        let mut packet = Packet::new(&decoded);
+        prop_assert_eq!(packet.byte()?, kind);
+        prop_assert_eq!(packet.u32()?, id);
+        prop_assert_eq!(packet.string(MAX_DATA)?, payload.as_slice());
+        packet.end()?;
+    }
+
+    #[test]
+    fn a_failed_append_preserves_the_frame(
+        prefix in prop::collection::vec(any::<u8>(), 0..=128),
+        capacity in 0..=128_usize,
+        fill_byte in any::<u8>(),
+        fail_after_writing in any::<bool>(),
+    ) {
+        let mut reply = Reply::new(103, 42);
+        reply.string(&prefix)?;
+        let original = reply.payload().to_vec();
+        let result = reply.string_with(capacity, |buffer| {
+            buffer.fill(fill_byte);
+            if fail_after_writing {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            } else {
+                Ok(capacity + 1)
+            }
+        });
+        let expected = if fail_after_writing {
+            io::ErrorKind::BrokenPipe
+        } else {
+            io::ErrorKind::InvalidData
+        };
+        prop_assert_eq!(result.err().map(|error| error.kind()), Some(expected));
+        prop_assert_eq!(reply.payload(), original.as_slice());
+    }
 }

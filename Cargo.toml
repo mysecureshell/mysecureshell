@@ -19,11 +19,13 @@ serde_yaml_ng = "0.10"
 tempfile = "3.27"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+bitflags = "2"
 md-5 = "0.11"
 sha1 = "0.11"
 sha2 = "0.11"
 
 [dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
 roxmltree = "0.21"
 
 [lints.rust]

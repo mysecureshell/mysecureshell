@@ -68,6 +68,8 @@ fn yaml_rejects_duplicate_and_unknown_keys() {
         "version: 1\nrules: []\nextra: false",
         "version: 1\nrules: [{option: DisableWriteFile, args: ['true'], extra: false}]",
         "version: 1\nrules: [{option: DisableWriteFile, args: ['maybe']}]",
+        "version: 1\nrules: [{option: DisableWriteFile, args: ['true'], value: false}]",
+        "version: 1\nrules: [{section: file_spec, selector: uploads, rules: [], profile: {}}]",
     ] {
         fs::write(&path, document).unwrap();
         assert!(Document::read(&path).is_err(), "{document}");
@@ -245,6 +247,56 @@ ApplyFileSpec path,name,path
 }
 
 #[test]
+fn prepared_profiles_keep_scope_order_and_share_the_compiled_profile() {
+    let fixture = tempdir().unwrap();
+    let source = fixture.path().join("sftp_config");
+    let yaml = fixture.path().join("sftp_config.yaml");
+    fs::write(
+        &source,
+        "<FileSpec uploads>\nOrder DenyAllow\nDeny '^global'\n</FileSpec>\n\
+         ApplyFileSpec uploads\nDefaultRights 0640 0750\n\
+         <User casey>\n<FileSpec uploads>\nOrder DenyAllow\nDeny '^personal'\n\
+         </FileSpec>\nDefaultRights 0600\n</User>\n",
+    )
+    .unwrap();
+    Document::convert(&source, &yaml).unwrap();
+    let serialized = fs::read_to_string(&yaml).unwrap();
+    assert!(!serialized.contains("profile:"));
+    assert!(!serialized.contains("value:"));
+
+    let account = identity();
+    let other = Identity {
+        user: "other".into(),
+        ..account.clone()
+    };
+    for path in [&source, &yaml] {
+        let document = Document::read(path).unwrap();
+        let scoped = document.evaluate(&account).unwrap();
+        let defaults = document.evaluate(&other).unwrap();
+        assert!(scoped.permits_path(b"/global.txt", b"global.txt"));
+        assert!(!scoped.permits_path(b"/personal.txt", b"personal.txt"));
+        assert!(!defaults.permits_path(b"/global.txt", b"global.txt"));
+        assert!(defaults.permits_path(b"/personal.txt", b"personal.txt"));
+        assert_eq!(scoped.mode(OptionName::DefaultRights, false), Some(0o600));
+        assert_eq!(scoped.mode(OptionName::DefaultRights, true), Some(0o750));
+        let repeated = document.evaluate(&account).unwrap();
+        assert!(Arc::ptr_eq(&scoped.profiles[0], &repeated.profiles[0]));
+    }
+
+    let raw: Document = serde_yaml_ng::from_str(&serialized).unwrap();
+    let scoped = raw.evaluate(&account).unwrap();
+    assert!(!scoped.permits_path(b"/personal.txt", b"personal.txt"));
+    assert_eq!(scoped.mode(OptionName::DefaultRights, true), Some(0o750));
+}
+
+#[test]
+fn loading_validates_profiles_even_in_inactive_account_sections() {
+    let error =
+        legacy("<User other>\n<FileSpec uploads>\nDeny '['\n</FileSpec>\n</User>").unwrap_err();
+    assert!(format!("{error:#}").contains("invalid FileSpec expression"));
+}
+
+#[test]
 fn malformed_legacy_directives_and_sections_are_rejected() {
     for (source, reason) in [
         (
@@ -414,15 +466,18 @@ fn rejects_documents_with_excessive_rule_and_pattern_counts() {
     let option = || Statement::Option {
         option: OptionName::StayAtHome,
         args: vec!["true".into()],
+        value: None,
     };
     let allowed = || Statement::Option {
         option: OptionName::Allow,
         args: vec!["all".into()],
+        value: None,
     };
     let rule = |rules| Statement::Rule {
         section: Section::FileSpec,
         selector: Some("example".into()),
         rules,
+        profile: None,
     };
     for (rules, expected) in [
         (
@@ -438,10 +493,10 @@ fn rejects_documents_with_excessive_rule_and_pattern_counts() {
             "too many FileSpec patterns",
         ),
     ] {
-        let document = Document { version: 1, rules };
+        let mut document = Document { version: 1, rules };
         assert!(
             document
-                .validate()
+                .prepare()
                 .unwrap_err()
                 .to_string()
                 .contains(expected)

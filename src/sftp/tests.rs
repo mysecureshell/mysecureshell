@@ -66,6 +66,18 @@ fn opens_translate_client_access_and_valid_dispositions() {
 }
 
 #[test]
+fn open_flags_preserve_text_and_unknown_bit_handling() {
+    let legacy = OpenRequest::parse(None, 0x41).ok().unwrap();
+    assert!(legacy.read && legacy.text);
+    let current = OpenRequest::parse(Some(0x81), 0x22).ok().unwrap();
+    assert!(current.read && current.text && !current.write);
+    assert!(matches!(
+        OpenRequest::parse(Some(3), 0x45),
+        Err(Failure::Malformed)
+    ));
+}
+
+#[test]
 fn names_round_trip_and_reject_invalid_encodings() {
     let utf8 = crate::tests::policy(Path::new("/"), "").unwrap();
     assert_eq!(input_name(b"\xff", 3, &utf8).unwrap().as_ref(), b"\xff");

@@ -74,12 +74,14 @@ fn run() -> Result<()> {
     let command = args.command.as_deref().map(join_command).transpose()?;
     let config = active_config(args.config.as_deref())?;
     let identity = identity()?;
-    let document = if args.check {
-        Document::read(&config)?
-    } else {
-        Document::read_session(&config)?
+    let policy = {
+        let document = if args.check {
+            Document::read(&config)?
+        } else {
+            Document::read_session(&config)?
+        };
+        document.evaluate(&identity)?
     };
-    let policy = document.evaluate(&identity)?;
     if args.check {
         println!("--- {} ---", identity.user);
         policy.print(&mut std::io::stdout().lock())?;

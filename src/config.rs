@@ -8,6 +8,7 @@ use std::{
     io::{Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -184,11 +185,15 @@ enum Statement {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         selector: Option<String>,
         rules: Vec<Statement>,
+        #[serde(skip)]
+        profile: Option<Arc<Profile>>,
     },
     Option {
         option: OptionName,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         args: Vec<String>,
+        #[serde(skip)]
+        value: Option<Value>,
     },
 }
 
@@ -208,11 +213,11 @@ pub struct Identity {
     pub server: Option<SocketAddr>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Value {
     Flag(bool),
     Number(u64),
-    Text(String),
+    Text(Arc<str>),
     Modes { file: u32, directory: Option<u32> },
 }
 
@@ -260,7 +265,7 @@ impl Value {
                         "unsupported character encoding {first:?}"
                     );
                 }
-                Ok(Self::Text(first.to_string()))
+                Ok(Self::Text(first.into()))
             }
             Kind::OptionalText => {
                 ensure!(args.len() <= 1, "expected at most one argument");
@@ -268,9 +273,9 @@ impl Value {
                     NaiveDateTime::parse_from_str(first, DATE_FORMAT)
                         .context("ExpireDate must use YYYY-MM-DD HH:MM:SS")?;
                 }
-                Ok(Self::Text(first.to_string()))
+                Ok(Self::Text(first.into()))
             }
-            Kind::Deprecated => Ok(Self::Text(first.to_string())),
+            Kind::Deprecated => Ok(Self::Text(first.into())),
             Kind::Profile => bail!("directive belongs in a FileSpec section"),
         }
     }
@@ -281,7 +286,7 @@ impl Value {
             Self::Number(value) if kind == Kind::Seconds => format!("{value}s"),
             Self::Number(value) => value.to_string(),
             Self::Flag(value) => value.to_string(),
-            Self::Text(value) => value.clone(),
+            Self::Text(value) => value.to_string(),
             Self::Modes {
                 file,
                 directory: Some(directory),
@@ -297,7 +302,7 @@ impl Value {
 #[derive(Debug)]
 pub struct Policy {
     options: BTreeMap<OptionName, Value>,
-    profiles: Vec<Profile>,
+    profiles: Vec<Arc<Profile>>,
     pub home: PathBuf,
 }
 
@@ -390,7 +395,7 @@ impl Profile {
             patterns: Vec::new(),
         };
         for rule in rules {
-            let Statement::Option { option, args } = rule else {
+            let Statement::Option { option, args, .. } = rule else {
                 bail!("a FileSpec cannot contain nested sections");
             };
             exactly(args, 1)?;
@@ -450,7 +455,7 @@ impl Document {
 
     fn read_with_trust(path: &Path, trusted: bool) -> Result<Self> {
         let version = 1;
-        let document = if matches!(
+        let mut document = if matches!(
             path.extension().and_then(|part| part.to_str()),
             Some("yaml" | "yml")
         ) {
@@ -466,7 +471,7 @@ impl Document {
             Self { version, rules }
         };
         document
-            .validate()
+            .prepare()
             .with_context(|| format!("validate {}", path.display()))?;
         Ok(document)
     }
@@ -520,7 +525,7 @@ impl Document {
         if options.contains_key(&OptionName::Home) {
             options.insert(
                 OptionName::Home,
-                Value::Text(home.to_string_lossy().into_owned()),
+                Value::Text(home.to_string_lossy().as_ref().into()),
             );
         }
         let mut selected = Vec::new();
@@ -542,7 +547,7 @@ impl Document {
         })
     }
 
-    fn validate(&self) -> Result<()> {
+    fn prepare(&mut self) -> Result<()> {
         ensure!(
             self.version == 1,
             "unsupported YAML schema version {}",
@@ -550,7 +555,7 @@ impl Document {
         );
         let mut total = 0;
         let mut regexes = 0;
-        validate_rules(&self.rules, 0, &mut total, &mut regexes)
+        prepare_rules(&mut self.rules, 0, &mut total, &mut regexes)
     }
 }
 
@@ -586,11 +591,11 @@ pub fn active_config(explicit: Option<&Path>) -> Result<PathBuf> {
     }
 }
 
-fn evaluate_rules(
-    rules: &[Statement],
+fn evaluate_rules<'rules>(
+    rules: &'rules [Statement],
     identity: &Identity,
     options: &mut BTreeMap<OptionName, Value>,
-    profiles: &mut HashMap<String, Profile>,
+    profiles: &mut HashMap<&'rules str, Arc<Profile>>,
 ) -> Result<()> {
     for statement in rules {
         match statement {
@@ -598,20 +603,34 @@ fn evaluate_rules(
                 section: Section::FileSpec,
                 selector: Some(name),
                 rules,
+                profile,
             } => {
-                profiles.insert(name.clone(), Profile::compile(rules)?);
+                // A document deserialized directly via Serde has no prepared data.
+                let profile = match profile {
+                    Some(profile) => Arc::clone(profile),
+                    None => Arc::new(Profile::compile(rules)?),
+                };
+                profiles.insert(name, profile);
             }
             Statement::Rule {
                 section,
                 selector,
                 rules,
+                ..
             } => {
                 if section.matches(selector.as_deref(), identity)? {
                     evaluate_rules(rules, identity, options, profiles)?;
                 }
             }
-            Statement::Option { option, args } => {
-                let mut value = Value::parse(*option, args)?;
+            Statement::Option {
+                option,
+                args,
+                value,
+            } => {
+                let mut value = match value {
+                    Some(value) => value.clone(),
+                    None => Value::parse(*option, args)?,
+                };
                 if let Value::Modes { directory, .. } = &mut value
                     && directory.is_none()
                     && let Some(Value::Modes { directory: old, .. }) = options.get(option)
@@ -625,8 +644,8 @@ fn evaluate_rules(
     Ok(())
 }
 
-fn validate_rules(
-    rules: &[Statement],
+fn prepare_rules(
+    rules: &mut [Statement],
     depth: usize,
     total: &mut usize,
     regexes: &mut usize,
@@ -643,6 +662,7 @@ fn validate_rules(
                 section,
                 selector,
                 rules,
+                profile,
             } => {
                 section.validate(selector.as_deref())?;
                 if *section == Section::FileSpec {
@@ -667,13 +687,19 @@ fn validate_rules(
                         *total <= MAX_STATEMENTS,
                         "configuration has too many statements"
                     );
-                    Profile::compile(rules)?;
+                    *profile = Some(Arc::new(Profile::compile(rules)?));
                 } else {
-                    validate_rules(rules, depth + 1, total, regexes)?;
+                    prepare_rules(rules, depth + 1, total, regexes)?;
                 }
             }
-            Statement::Option { option, args } => {
-                Value::parse(*option, args).with_context(|| option.to_string())?;
+            Statement::Option {
+                option,
+                args,
+                value,
+            } => {
+                if value.is_none() {
+                    *value = Some(Value::parse(*option, args).with_context(|| option.to_string())?);
+                }
             }
         }
     }
@@ -761,6 +787,7 @@ impl LegacyReader {
                     section,
                     selector: selector.map(str::to_owned),
                     rules: children,
+                    profile: None,
                 });
                 continue;
             }
@@ -776,10 +803,16 @@ impl LegacyReader {
                 );
             } else {
                 let option = OptionName::parse(&name).with_context(location)?;
-                if expected != Some(Section::FileSpec) {
-                    Value::parse(option, &args).with_context(location)?;
-                }
-                rules.push(Statement::Option { option, args });
+                let value = if expected == Some(Section::FileSpec) {
+                    None
+                } else {
+                    Some(Value::parse(option, &args).with_context(location)?)
+                };
+                rules.push(Statement::Option {
+                    option,
+                    args,
+                    value,
+                });
             }
         }
         ensure!(
