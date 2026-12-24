@@ -16,9 +16,15 @@ test:
 
 check: fmt lint build test
 
-integration:
+integration: integration-suite runtime-smoke
+
+integration-suite:
     docker build --file tests/linux/Dockerfile --tag mysecureshell-rust-test .
     docker run --rm --network none mysecureshell-rust-test
+
+runtime-smoke:
+    docker build --tag mysecureshell-rust:local .
+    sh tests/linux/test-runtime-image.sh mysecureshell-rust:local
 
 package-deb version output:
     cargo build --locked --release --bins

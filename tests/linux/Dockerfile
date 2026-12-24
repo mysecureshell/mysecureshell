@@ -5,7 +5,11 @@ RUN rustup component add clippy rustfmt
 FROM toolchain AS integration
 WORKDIR /source
 COPY . /source
-RUN cargo build --locked --all-targets && cargo test --locked --test legacy --no-run
+ENV RUSTFLAGS="-D warnings"
+RUN cargo fmt --all -- --check \
+    && cargo clippy --locked --workspace --all-targets --all-features -- -D warnings \
+    && cargo build --locked --workspace --all-targets --all-features \
+    && cargo test --locked --workspace --all-features
 RUN mkdir /legacy && tar --exclude=target --exclude=.git -cf - . | tar -xf - -C /legacy \
     && cd /legacy && ./configure --prefix=/usr && make
 CMD ["sh", "tests/linux/run.sh"]

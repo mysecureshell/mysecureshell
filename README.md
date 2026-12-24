@@ -32,9 +32,12 @@ just integration
 `just check` enforces formatting, a warning-free build, and Clippy on application
 and test targets. Application code forbids unsafe blocks, `.unwrap()`, and
 `.expect()`. Tests can use `.unwrap()` and `.expect()`.
-`just integration` runs the Rust harness against the 54 historical XML fixtures and
-checks the C-to-Rust installation upgrade through OpenSSH. The C and Java sources
-are kept as compatibility references.
+`just integration` builds the Linux test image and the production image. It runs
+the 54 historical fixtures through the Rust test harness, checks the C-to-Rust
+Debian upgrade, and runs an OpenSSH transfer under Valgrind. It also starts the
+production image with its default command and tests transfers before and after
+YAML activation. To run only the production image checks, use `just runtime-smoke`.
+The C and Java sources are kept as compatibility references.
 
 On Debian, build a package with `just package-deb VERSION /path/to/mysecureshell.deb`.
 The package retains the historical command paths and installs the runtime
@@ -68,9 +71,10 @@ the problem without publishing the destination.
 
 Activate the prepared YAML by putting its absolute path on a single line in
 `/etc/mysecureshell/config-path`. Manage the selector, the YAML, and any included
-configuration through root-owned files and directories. New sessions and the
-administrative tools use the selected configuration. A selected invalid YAML
-causes the session to fail.
+configuration through root-owned files and directories. Both the selector and
+the converted YAML can use mode `0644` so unprivileged sessions can read them.
+New sessions and the administrative tools use the selected configuration. A
+selected invalid YAML causes the session to fail.
 
 ### Compatibility details
 
