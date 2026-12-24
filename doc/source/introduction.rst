@@ -36,12 +36,6 @@ Is MySecureShell really add enhanced features to OpenSSH sftp? Yes! Here is a sa
 Which Operating Systems are compatible with MySecureShell?
 ----------------------------------------------------------
 
-MySecureShell has been developed to work on several types of Operating Systems like Linux, Mac OS X, Solaris, BSD and Windows (with `Cygwin <https://www.cygwin.com/>`_).
-
-We unfortunately do not package MySecureShell for all platforms but we do our best to bring binary packages to most used/common Operating System for production usage like:
-
-* Linux (`Debian <https://www.debian.org/>`_/`Ubuntu <http://www.ubuntu.com/>`_)
-* Linux (`RedHat <http://www.redhat.com/>`_/`CentOS <http://www.centos.org/>`_/`Fedora <http://fedoraproject.org/>`_)
-* Mac `OS X <https://www.apple.com>`_
-
-If binary packages are not available for your system, we do our best to make them easily installable with scripts shell and Makefiles.
+The Rust implementation runs on Linux with OpenSSH, ``openat2`` and PID file
+descriptor support. See :doc:`installation_source` for the package build or
+:doc:`quick_try_docker` for the container image.

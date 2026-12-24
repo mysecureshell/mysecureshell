@@ -1,7 +1,7 @@
 MySecureShell
 =============
 
-[![Build Status](https://travis-ci.org/mysecureshell/mysecureshell.svg?branch=master)](https://travis-ci.org/mysecureshell/mysecureshell)  [![Coverity Scan](https://scan.coverity.com/projects/8386/badge.svg)](https://scan.coverity.com/projects/mysecureshell-mysecureshell)
+[![Rust CI](https://github.com/mysecureshell/mysecureshell/actions/workflows/rust.yml/badge.svg?branch=rust-port)](https://github.com/mysecureshell/mysecureshell/actions/workflows/rust.yml)
 
 MySecureShell is a solution which has been made to bring **more features to sftp/scp protocol** given by OpenSSH. By default, OpenSSH brings a lot of liberty to connected users which imply to trust in your users. The goal of MySecureShell is to **offer the power and security of OpenSSH, with enhanced features** (like ACL) to restrict connected users.
 
@@ -34,11 +34,12 @@ just coverage
 and test targets. Application code forbids unsafe blocks, `.unwrap()`, and
 `.expect()`. Tests can use `.unwrap()` and `.expect()`.
 `just integration` builds the Linux test image and the production image. It runs
-the 54 historical fixtures through the Rust test harness, checks the C-to-Rust
-Debian upgrade, and runs an OpenSSH transfer under Valgrind. It also starts the
+the 54 historical fixtures through the Rust test harness, checks the upgrade
+from the prebuilt Debian package to the Rust package, and runs an OpenSSH
+transfer under Valgrind. It also starts the
 production image with its default command and tests transfers before and after
 YAML activation. To run only the production image checks, use `just runtime-smoke`.
-The C and Java sources are kept as compatibility references.
+The [Java test project](tests/pom.xml) remains available separately from the Rust build.
 
 `just coverage` runs the Rust unit tests and the Linux integration suite with LLVM
 instrumentation. The result includes the SFTP subsystem launched by OpenSSH and the

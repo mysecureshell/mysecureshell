@@ -1,5 +1,12 @@
 FROM rust:1.100.0-trixie AS toolchain
-RUN apt-get update && apt-get install -y --no-install-recommends acl openssh-server libacl1-dev libgnutls28-dev valgrind && rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends acl libgnutls30t64 openssh-server valgrind \
+    && install -d -o _apt /fixtures \
+    && cd /fixtures \
+    && apt-get download mysecureshell=2.00+dfsg-1 \
+    && mv mysecureshell_*.deb mysecureshell.deb \
+    && chown root:root /fixtures mysecureshell.deb \
+    && rm -rf /var/lib/apt/lists/*
 RUN rustup component add clippy rustfmt
 
 FROM toolchain AS integration
@@ -10,8 +17,6 @@ RUN cargo fmt --all -- --check \
     && cargo clippy --locked --workspace --all-targets --all-features -- -D warnings \
     && cargo build --locked --workspace --all-targets --all-features \
     && cargo test --locked --workspace --all-features
-RUN mkdir /legacy && tar --exclude=target --exclude=.git -cf - . | tar -xf - -C /legacy \
-    && cd /legacy && ./configure --prefix=/usr && make
 CMD ["sh", "tests/linux/run.sh"]
 
 FROM integration AS coverage

@@ -1,30 +1,7 @@
-Installation:
--------------
-Execute the shell script of installation as:
-sh install.sh en
-
-For Mac version, install package and follow the instructions.
-
-
-Compilation:
+Installation
 ------------
-Require : gnu-make (by default under linux)
-
-1/ Type:
-        make all
-
-2/ And type :
-        ./install.sh en
-
-
-Require:
---------
-OpenSSH 3.8.1 (or superior)
-
-Optional:
-----------
-OpenSSL 0.9.7 (or superior) for extension : check data
-
+Build the Rust implementation on Linux using the instructions in README.md.
+MySecureShell runs as an external SFTP subsystem for OpenSSH.
 
 Configuration file:
 -------------------
@@ -38,7 +15,7 @@ Arguments of MySecureShell:
 
 Utilities:
 ----------
-In the directory utils, we can found:
+The installed tools include:
 - sftp-who : usefull to print informations of connected client
 - sftp-kill : we can deconnect client or all clients
 - sftp-state : turn on/off sftp server

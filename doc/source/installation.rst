@@ -1,9 +1,9 @@
 Installation
 ============
 
-There are several ways to install MySecureShell. The simplest solution is to use binary packaged version. However if MySecureShell is not packaged for your Operating System or distribution, you can compile the source and use a shell script installer.
-
-Choose your operating system or select from sources if not listed:
+Build the Rust implementation on Linux using :doc:`installation_source`, or
+try the production image in :doc:`quick_try_docker`. The distribution-specific
+pages below describe historical packages.
 
 
 .. toctree::

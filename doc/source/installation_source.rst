@@ -1,38 +1,24 @@
-From sources installation
-=========================
-
-.. highlight:: bash
-
 .. _installation_source:
 
-This method is generally used because you need need to build the latest version from VCS repository, need to make pull request for patching purpose or because it is not packaged on your Operating System.
+Installation from source
+========================
 
-The first thing to do is to get the sources and you will need git for that::
+Build MySecureShell on Linux with the Rust toolchain pinned in
+``rust-toolchain.toml``. Deployment requires OpenSSH and a kernel with
+``openat2`` and PID file descriptor support.
 
-    $ git clone https://github.com/mysecureshell/mysecureshell
-    $ cd mysecureshell
+Build a Debian package from the repository root::
 
-Then prepare the sources with the configure command::
+    cargo build --locked --release --bins
+    version=$(target/release/mysecureshell --version | awk '{print $NF}')
+    sh packaging/rust/build-deb.sh target/release "$version" target/mysecureshell.deb
+    sudo apt install ./target/mysecureshell.deb
 
-    $ ./configure --with-logcolor=yes
+Configure OpenSSH to start the external subsystem using this line in
+``sshd_config``::
 
-If everyhtings went fine, you should have something like this::
+    Subsystem sftp /usr/bin/mysecureshell -c sftp-server
 
-    MySecureShell has been configured with the following options:
-    Log file: /var/log/sftp-server.log (color: yes)
-    User binaries: /usr/bin
-    Shutdown file: /etc/sftp.shut
-    Configuration file: /etc/ssh/sftp_config
-    
-    Supported:
-    Remote Admin : yes
-    UTF-8 Encoding : yes
-
-You can now launch the compilation::
-
-    $ make all
-
-And finally install it (with root user)::
-
-    > make install
-
+Validate the MySecureShell policy with ``mysecureshell --configtest`` and check
+the installation with ``sftp-verif``. The package preserves
+``/etc/ssh/sftp_config`` as a Debian conffile.

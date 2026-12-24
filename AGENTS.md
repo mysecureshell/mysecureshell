@@ -6,8 +6,9 @@
   subsystem under that account. The application rejects setuid and setgid execution.
 - Preserve the behavior of `mysecureshell`, `sftp-who`, `sftp-state`, `sftp-admin`,
   `sftp-user`, `sftp-kill` and `sftp-verif`, including their installed paths and the
-  Debian package upgrade. Use the C and Java sources and the 54 historical XML
-  scenarios as compatibility references.
+  Debian package upgrade. The Rust suite runs the 54 historical XML scenarios
+  and upgrades the prebuilt Debian package in an isolated container. The Java
+  test project under `tests/src` is maintained separately from the Rust build.
 - Keep `/etc/ssh/sftp_config` as the legacy default and `/etc/sshd/sftp_config` as its
   fallback when the default is absent. Activate YAML explicitly through
   `/etc/mysecureshell/config-path` or select a file for a command with `--config`.

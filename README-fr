@@ -1,31 +1,7 @@
-Installation:
--------------
-Executer le script shell d'installation de la facon suivante:
-sh install.sh fr
-
-Pour la version Mac, lancez le package d'installation et suivre les instructions.
-
-
-Compilation:
+Installation
 ------------
-Necessite : gnu-make (par defaut sous linux)
-
-1/ Taper la commande:
-	./configure
-	make all
-
-2/ Et ensuite, taper la commande :
-	./install.sh fr
-
-
-Requiere:
----------
-OpenSSH 3.8.1 (ou superieur)
-
-Optionnel:
-----------
-OpenSSL 0.9.7 (ou superieur) pour l'extension : verification des donnees
-
+Compilez le port Rust sous Linux en suivant les instructions de README.md.
+MySecureShell utilise OpenSSH pour lancer le sous-système SFTP.
 
 Fichier de configuration:
 -------------------------
@@ -39,7 +15,7 @@ Arguments de MySecureShell:
 
 Utilitaires:
 ------------
-Dans le repertoire utils, il existe l'utilitaire suivant:
+Les outils installés comprennent :
 - sftp-who : permet de savoir qui est connecte puis affiche le PID du processus du client,
  	 	l'heure de connexion, le temps de connection et d'autres informations
 		concernant les limites utilisees pour le client
