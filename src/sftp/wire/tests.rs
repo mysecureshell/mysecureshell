@@ -66,3 +66,51 @@ fn frame_distinguishes_eof_truncation_and_invalid_length() {
     );
     assert!(output.is_empty());
 }
+
+#[test]
+fn direct_field_encoding_reports_the_bytes_written() {
+    let mut reply = Reply::new(103, 42);
+    let count = reply.reserve_u32();
+    reply
+        .string_with(MAX_DATA, |data| {
+            data[..3].copy_from_slice(b"abc");
+            Ok(3)
+        })
+        .unwrap();
+    reply.string_with(16, |_| Ok(0)).unwrap();
+    reply.set_u32(count, 2).unwrap();
+    let mut packet = Packet::new(reply.payload());
+    assert_eq!(packet.byte().unwrap(), 103);
+    assert_eq!(packet.u32().unwrap(), 42);
+    assert_eq!(packet.u32().unwrap(), 2);
+    assert_eq!(packet.string(MAX_DATA).unwrap(), b"abc");
+    assert_eq!(packet.string(MAX_DATA).unwrap(), b"");
+    packet.end().unwrap();
+}
+
+#[test]
+fn rejected_field_keeps_the_existing_frame_bytes() {
+    let mut reply = Reply::new(103, 42);
+    let original = reply.payload().to_vec();
+    let mut called = false;
+    for capacity in [MAX_PACKET, usize::MAX] {
+        let error = reply
+            .string_with(capacity, |_| {
+                called = true;
+                Ok(0)
+            })
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+    assert!(!called);
+    let failure = reply
+        .string_with(4, |data| {
+            data.copy_from_slice(b"data");
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        })
+        .unwrap_err();
+    assert_eq!(failure.kind(), io::ErrorKind::PermissionDenied);
+    assert!(reply.string_with(1, |_| Ok(2)).is_err());
+    assert!(reply.set_u32(2, 0).is_err());
+    assert_eq!(reply.payload(), original);
+}

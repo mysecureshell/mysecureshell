@@ -503,20 +503,22 @@ impl Session<'_> {
         else {
             return Err(Failure::InvalidHandle);
         };
-        let mut data = vec![0_u8; length];
         let offset = if *text { *position } else { offset };
-        let count = file.read_at(&mut data, offset)?;
+        let mut reply = Reply::new(DATA, id);
+        let mut count = 0;
+        reply.string_with(length, |data| {
+            count = file.read_at(data, offset)?;
+            let data = data.get_mut(..count).ok_or_else(malformed)?;
+            Ok(if *text && let Some(first) = crlf_position(data) {
+                compact_crlf(data, first)
+            } else {
+                count
+            })
+        })?;
         if count == 0 {
             return Err(Failure::Eof);
         }
         *position = offset.saturating_add(count as u64);
-        data.truncate(count);
-        let mut reply = Reply::new(DATA, id);
-        if *text {
-            reply.string(&crlf_to_lf(&data))?;
-        } else {
-            reply.string(&data)?;
-        }
         self.downloaded = self.downloaded.saturating_add(count as u64);
         self.telemetry(false);
         Ok(reply)
@@ -566,7 +568,8 @@ impl Session<'_> {
         let Some(OpenHandle::Directory { directory, path }) = self.handles.get_mut(&key) else {
             return Err(Failure::InvalidHandle);
         };
-        let mut entries = Reply::default();
+        let mut reply = Reply::new(NAME, id);
+        let count_field = reply.reserve_u32();
         let mut count = 0;
         for entry in directory {
             let entry = entry?;
@@ -599,13 +602,13 @@ impl Session<'_> {
             let Ok(encoded) = output_name(name, self.version, self.policy) else {
                 continue;
             };
-            entries.string(&encoded)?;
+            reply.string(&encoded)?;
             if self.version == 3 {
-                entries.string(long_name(name, &entry_stat).as_bytes())?;
+                reply.string(long_name(name, &entry_stat).as_bytes())?;
             }
             let flags = if self.version == 3 { 0x07 } else { 0x0285 };
             attrs::encode(
-                &mut entries,
+                &mut reply,
                 &entry_stat,
                 self.version,
                 Some(flags),
@@ -620,9 +623,7 @@ impl Session<'_> {
         if count == 0 {
             return Err(Failure::Eof);
         }
-        let mut reply = Reply::new(NAME, id);
-        reply.u32(count);
-        reply.raw(entries.payload());
+        reply.set_u32(count_field, count)?;
         Ok(reply)
     }
 
@@ -1185,15 +1186,30 @@ fn status(id: u32, code: u32, message: &[u8]) -> io::Result<Reply> {
     Ok(reply)
 }
 
-fn crlf_to_lf(data: &[u8]) -> Vec<u8> {
-    let mut output = Vec::with_capacity(data.len());
-    let mut bytes = data.iter().copied().peekable();
-    while let Some(byte) = bytes.next() {
-        if byte != b'\r' || bytes.peek() != Some(&b'\n') {
-            output.push(byte);
+fn crlf_position(data: &[u8]) -> Option<usize> {
+    data.windows(2).position(|pair| pair == b"\r\n")
+}
+
+fn compact_crlf(data: &mut [u8], first: usize) -> usize {
+    let mut length = first;
+    for read in first + 1..data.len() {
+        let byte = data[read];
+        if byte != b'\r' || data.get(read + 1) != Some(&b'\n') {
+            data[length] = byte;
+            length += 1;
         }
     }
-    output
+    length
+}
+
+fn crlf_to_lf(data: &[u8]) -> Cow<'_, [u8]> {
+    let Some(first) = crlf_position(data) else {
+        return Cow::Borrowed(data);
+    };
+    let mut output = data.to_vec();
+    let length = compact_crlf(&mut output, first);
+    output.truncate(length);
+    Cow::Owned(output)
 }
 
 fn long_name(name: &[u8], stat: &Stat) -> String {

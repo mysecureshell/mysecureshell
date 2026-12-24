@@ -961,6 +961,50 @@ fn negotiation_rejects_unsupported_versions_and_caps_higher_versions() -> Result
 
 #[test]
 #[ignore = "requires the isolated Linux/OpenSSH integration fixture"]
+fn downloads_frame_bounded_data_short_reads_and_eof() -> Result<()> {
+    let fixture = Sandbox::new("")?;
+    let limit = 128 * 1024;
+    let mut file = vec![b'a'; limit];
+    file.extend(b"tail");
+    fs::write(fixture.path("binary.txt"), &file)?;
+    fs::write(fixture.path("text.txt"), b"first\r\nsecond\r\n")?;
+    let mut client = Client::connect(4)?;
+
+    let file_handle = client.open("binary.txt", false, false)?;
+    let text_handle = client.open("text.txt", false, true)?;
+    for (handle, offset, expected) in [
+        (&file_handle, 0_u64, &file[..limit]),
+        (&file_handle, u64::try_from(limit)?, b"tail".as_slice()),
+        (&text_handle, 0, b"first\nsecond\n"),
+    ] {
+        let mut request = handle.clone();
+        request.extend(offset.to_be_bytes());
+        request.extend(u32::MAX.to_be_bytes());
+        let mut reply = client.request(5, &request)?;
+        ensure!(reply.kind == 103, "expected a data packet");
+        let mut data = reply.decoder();
+        ensure!(
+            data.string()? == expected && data.remaining.is_empty(),
+            "wrong data or unexpected padding"
+        );
+    }
+    for (handle, offset) in [
+        (&file_handle, u64::try_from(file.len())?),
+        (&text_handle, 0),
+    ] {
+        let mut request = handle.clone();
+        request.extend(offset.to_be_bytes());
+        request.extend(64_u32.to_be_bytes());
+        ensure!(
+            client.request(5, &request)?.status()? == 1,
+            "read did not reach EOF"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires the isolated Linux/OpenSSH integration fixture"]
 fn transfers_validate_handle_kinds_and_preserve_text_and_file_metadata() -> Result<()> {
     let fixture = Sandbox::new("ShowLinksAsLinks true\nMaxReadFilesForUser 3")?;
     let mut client = Client::connect(4)?;

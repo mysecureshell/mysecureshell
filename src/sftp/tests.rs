@@ -84,8 +84,20 @@ fn names_round_trip_and_reject_invalid_encodings() {
 }
 
 #[test]
-fn timestamps_and_text_transfer_normalize_only_the_requested_data() {
-    assert_eq!(crlf_to_lf(b"one\r\ntwo\nthree\r"), b"one\ntwo\nthree\r");
+fn text_transfer_borrows_unchanged_data_and_compacts_crlf() {
+    let unchanged = b"one\ntwo\r";
+    assert!(matches!(crlf_to_lf(unchanged), Cow::Borrowed(value) if value == unchanged));
+    let input = b"one\r\ntwo\r\r\nthree\r\n";
+    let expected = b"one\ntwo\r\nthree\n";
+    assert!(matches!(crlf_to_lf(input), Cow::Owned(value) if value == expected));
+    let mut frame = *input;
+    let first = crlf_position(&frame).unwrap();
+    let length = compact_crlf(&mut frame, first);
+    assert_eq!(&frame[..length], expected);
+}
+
+#[test]
+fn timestamps_preserve_precision_and_reject_out_of_range_values() {
     let time = filesystem_time(Some((1_600_000_000, 99))).ok().unwrap();
     assert_eq!(time.tv_sec, 1_600_000_000);
     assert_eq!(time.tv_nsec, 99);

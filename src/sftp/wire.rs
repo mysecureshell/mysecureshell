@@ -72,6 +72,23 @@ impl Reply {
         self.raw(&value.to_be_bytes());
     }
 
+    pub fn reserve_u32(&mut self) -> usize {
+        let offset = self.0.len();
+        self.u32(0);
+        offset
+    }
+
+    pub fn set_u32(&mut self, offset: usize, value: u32) -> io::Result<()> {
+        let bytes = value.to_be_bytes();
+        let field = self
+            .0
+            .get_mut(offset..)
+            .and_then(|tail| tail.get_mut(..bytes.len()))
+            .ok_or_else(malformed)?;
+        field.copy_from_slice(&bytes);
+        Ok(())
+    }
+
     pub fn u64(&mut self, value: u64) {
         self.raw(&value.to_be_bytes());
     }
@@ -81,6 +98,33 @@ impl Reply {
         self.u32(length);
         self.raw(value);
         Ok(())
+    }
+
+    /// Fill a length-prefixed field directly in the frame and retain only the bytes written.
+    pub fn string_with(
+        &mut self,
+        capacity: usize,
+        fill: impl FnOnce(&mut [u8]) -> io::Result<usize>,
+    ) -> io::Result<()> {
+        let offset = self.0.len();
+        let start = offset.checked_add(size_of::<u32>()).ok_or_else(malformed)?;
+        let end = start
+            .checked_add(capacity)
+            .filter(|end| *end <= MAX_PACKET)
+            .ok_or_else(malformed)?;
+        self.0.resize(end, 0);
+        let result = fill(&mut self.0[start..])
+            .and_then(|length| (length <= capacity).then_some(length).ok_or_else(malformed));
+        match result {
+            Ok(length) => {
+                self.0.truncate(start + length);
+                self.set_u32(offset, u32::try_from(length).map_err(|_| malformed())?)
+            }
+            Err(error) => {
+                self.0.truncate(offset);
+                Err(error)
+            }
+        }
     }
 
     pub fn raw(&mut self, value: &[u8]) {
