@@ -16,3 +16,67 @@ MySecureShell was created because of the lack of file transfer features in OpenS
 **So MySecureShell remains easy to install, secure and easy to configure.**
 
 You can find the official [documentation here](https://mysecureshell.readthedocs.io/).
+
+## Rust build on Linux
+
+The Rust port ships `mysecureshell`, `sftp-who`, `sftp-state`, `sftp-admin`, `sftp-user`,
+`sftp-kill`, and `sftp-verif`. OpenSSH authenticates the user and starts the external
+subsystem. Run the server as the authenticated, unprivileged user on Linux with
+`openat2` and PID file descriptor support.
+
+```sh
+just check
+just integration
+```
+
+`just check` enforces formatting, a warning-free build, and Clippy on application
+and test targets. Application code forbids unsafe blocks, `.unwrap()`, and
+`.expect()`. Tests can use `.unwrap()` and `.expect()`.
+`just integration` runs the Rust harness against the 54 historical XML fixtures and
+checks the C-to-Rust installation upgrade through OpenSSH. The C and Java sources
+are kept as compatibility references.
+
+On Debian, build a package with `just package-deb VERSION /path/to/mysecureshell.deb`.
+The package retains the historical command paths and installs the runtime
+directories through tmpfiles. Installation and upgrade can use a maintenance
+window because the historical package can stop existing sessions. Use an external
+OpenSSH subsystem such as `Subsystem sftp /usr/bin/mysecureshell -c sftp-server`.
+
+### Docker image
+
+Build from the checkout with `docker build -t mysecureshell-rust .`. The image
+starts OpenSSH on port 22 and uses public keys for login. Mount an authorized
+keys file at `/etc/mysecureshell/authorized_keys/mssuser` for the supplied
+`mssuser` account. Host keys are generated on first startup. Mount the host key
+files individually when the deployment needs to retain its SSH host identity.
+
+### Optional YAML configuration
+
+The default configuration continues to come from `/etc/ssh/sftp_config`, with
+`/etc/sshd/sftp_config` as its historical alternate path. Both formats preserve
+the order of rules. See [the YAML example](sftp_config.example.yaml).
+
+```sh
+mysecureshell --convert-config /etc/ssh/sftp_config /etc/mysecureshell/sftp.yaml
+mysecureshell --config /etc/mysecureshell/sftp.yaml --configtest
+```
+
+The converter creates a new file and keeps the original configuration active.
+It expands includes in place in the ordered YAML document and keeps session
+variables for evaluation at connection time. If conversion fails, it reports
+the problem without publishing the destination.
+
+Activate the prepared YAML by putting its absolute path on a single line in
+`/etc/mysecureshell/config-path`. Manage the selector, the YAML, and any included
+configuration through root-owned files and directories. New sessions and the
+administrative tools use the selected configuration. A selected invalid YAML
+causes the session to fail.
+
+### Compatibility details
+
+- At a virtual root, `..` reports the virtual root's metadata. Directory size
+  comparisons in the integration suite account for filesystem differences.
+- The Rust executable refuses setuid and setgid execution. Privileged account
+  and service changes use the local administrative commands with system
+  permissions. Remote commands also obey those operating-system permissions.
+- Global rates are shared among registered sessions and recalculated periodically.

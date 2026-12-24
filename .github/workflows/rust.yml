@@ -1,0 +1,28 @@
+name: Rust
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component clippy --component rustfmt
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      - run: cargo build --locked --workspace --all-targets --all-features
+        env:
+          RUSTFLAGS: -D warnings
+      - run: cargo test --locked --workspace --all-features
+        env:
+          RUSTFLAGS: -D warnings
+
+  openssh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --file tests/linux/Dockerfile --tag mysecureshell-rust-test .
+      - run: docker run --rm --network none mysecureshell-rust-test

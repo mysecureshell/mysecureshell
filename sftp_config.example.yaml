@@ -1,0 +1,33 @@
+# Example MySecureShell configuration. Rules and their options run in sequence.
+version: 1
+rules:
+  - section: default
+    rules:
+      - option: StayAtHome
+        args: ['true']
+      - option: VirtualChroot
+        args: ['true']
+      - option: Home
+        args: ['/home/${USER}']
+      - option: IdleTimeOut
+        args: ['5m']
+      - option: DefaultRights
+        args: ['0640', '0750']
+
+  - section: group
+    selector: sftp-readonly
+    rules:
+      - option: DisableWriteFile
+        args: ['true']
+      - option: DisableRemoveFile
+        args: ['true']
+      - option: DisableRemoveDir
+        args: ['true']
+      - option: DisableRename
+        args: ['true']
+      - option: DisableMakeDir
+        args: ['true']
+      - option: DisableSetAttribute
+        args: ['true']
+      - option: DisableSymLink
+        args: ['true']

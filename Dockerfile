@@ -1,81 +1,31 @@
-# =============================================================================
-# Stage 1: Build MySecureShell from source
-# =============================================================================
-FROM debian:bookworm-slim AS builder
-
-ARG MSS_VERSION=""
-
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        gcc \
-        make \
-        libc6-dev \
-        libacl1-dev \
-        libgnutls28-dev \
-        curl \
-        ca-certificates \
-        jq && \
-    rm -rf /var/lib/apt/lists/*
-
+FROM rust:1.100.0-bookworm AS builder
 WORKDIR /build
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY src/ src/
+COPY packaging/rust/ packaging/rust/
+COPY sftp_config sftp_config.example.yaml ./
+RUN RUSTFLAGS="-D warnings" cargo build --locked --release --bins \
+    && sh packaging/rust/install.sh target/release /image
 
-# If MSS_VERSION is empty, auto-detect latest release from GitHub API.
-# Then download and extract the source tarball.
-RUN set -eux; \
-    VERSION="${MSS_VERSION}"; \
-    if [ -z "$VERSION" ]; then \
-        VERSION=$(curl -fsSL https://api.github.com/repos/mysecureshell/mysecureshell/releases/latest | jq -r '.tag_name'); \
-    fi; \
-    echo "Building MySecureShell $VERSION"; \
-    curl -fsSL "https://github.com/mysecureshell/mysecureshell/archive/refs/tags/${VERSION}.tar.gz" \
-        | tar xz --strip-components=1
-
-RUN ./configure --prefix=/usr && \
-    make all
-
-# =============================================================================
-# Stage 2: Runtime image
-# =============================================================================
 FROM debian:bookworm-slim
-
-LABEL maintainer="Pierre Mavro <deimos@deimos.fr>" \
-      org.opencontainers.image.title="MySecureShell" \
-      org.opencontainers.image.description="SFTP server with ACL based on OpenSSH" \
-      org.opencontainers.image.url="https://github.com/mysecureshell/mysecureshell" \
+LABEL org.opencontainers.image.title="MySecureShell" \
+      org.opencontainers.image.description="Rust SFTP server and account policy for OpenSSH" \
       org.opencontainers.image.source="https://github.com/mysecureshell/mysecureshell"
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        openssh-server \
-        libacl1 \
-        libgnutls30 \
-        procps \
-        whois && \
-    rm -rf /var/lib/apt/lists/* && \
-    mkdir -p /var/run/sshd && \
-    ssh-keygen -A
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssh-server \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copy compiled binaries directly from builder (bypass install.sh which
-# has DESTDIR path mismatches between ETCDIR and MSS_CONF in Docker)
-COPY --from=builder /build/mysecureshell           /usr/bin/mysecureshell
-COPY --from=builder /build/utils/sftp-who          /usr/bin/sftp-who
-COPY --from=builder /build/utils/sftp-state        /usr/bin/sftp-state
-COPY --from=builder /build/utils/sftp-admin        /usr/bin/sftp-admin
-COPY --from=builder /build/utils/sftp-kill         /usr/bin/sftp-kill
-COPY --from=builder /build/utils/sftp-verif        /usr/bin/sftp-verif
-COPY --from=builder /build/utils/sftp-user         /usr/bin/sftp-user
-COPY --from=builder /build/sftp_config             /etc/ssh/sftp_config
-COPY --from=builder /build/man/                    /usr/share/man/
+COPY --from=builder /image/ /
+COPY packaging/rust/sshd_config /etc/ssh/mysecureshell_sshd_config
+COPY packaging/rust/container-start.sh /usr/local/sbin/mysecureshell-container-start
 
-# Set permissions, register shell, create demo user (password: mssuser)
-RUN chmod 4755 /usr/bin/mysecureshell && \
-    chmod 755 /usr/bin/sftp-who /usr/bin/sftp-verif /usr/bin/sftp-user && \
-    chmod 700 /usr/bin/sftp-state /usr/bin/sftp-kill /usr/bin/sftp-admin && \
-    echo '/usr/bin/mysecureshell' >> /etc/shells && \
-    pass=$(mkpasswd -m sha-512 mssuser) && \
-    useradd -m -s /usr/bin/mysecureshell -p "$pass" mssuser && \
-    echo 'root:root' | chpasswd
+RUN chmod 0755 /usr/local/sbin/mysecureshell-container-start \
+    && install -d -m 0755 /etc/mysecureshell/authorized_keys \
+    && add-shell /usr/bin/mysecureshell \
+    && useradd --create-home --shell /usr/bin/mysecureshell --password '*' mssuser \
+    && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
 
 EXPOSE 22
-
-CMD ["/usr/sbin/sshd", "-D"]
+ENTRYPOINT ["/usr/local/sbin/mysecureshell-container-start"]
+CMD ["/usr/sbin/sshd", "-D", "-e", "-f", "/etc/ssh/mysecureshell_sshd_config"]

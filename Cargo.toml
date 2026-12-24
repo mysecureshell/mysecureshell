@@ -1,0 +1,34 @@
+[package]
+name = "mysecureshell"
+version = "2.0.0"
+edition = "2024"
+license = "GPL-2.0-only"
+description = "SFTP server and account policy for OpenSSH"
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+encoding_rs = "0.8"
+ipnet = "2.12"
+nix = { version = "0.31", features = ["fs", "poll", "signal", "user"] }
+regex = "1.12"
+rustix = { version = "1.1", features = ["fs", "process"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_yaml_ng = "0.10"
+tempfile = "3.27"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+md-5 = "0.11"
+sha1 = "0.11"
+sha2 = "0.11"
+
+[dev-dependencies]
+roxmltree = "0.21"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
