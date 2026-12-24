@@ -25,7 +25,7 @@ jobs:
         compiler: [gcc, clang]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Set compiler
         run: |
@@ -85,7 +85,7 @@ jobs:
           sudo sed -i 's/^#\?ChallengeResponseAuthentication.*/ChallengeResponseAuthentication no/' /etc/ssh/sshd_config
           # Enable legacy algorithms for compatibility with ganymed-ssh2 test library
           echo 'KexAlgorithms +diffie-hellman-group1-sha1,diffie-hellman-group14-sha1' | sudo tee -a /etc/ssh/sshd_config
-          echo 'HostKeyAlgorithms +ssh-rsa,ssh-dss' | sudo tee -a /etc/ssh/sshd_config
+          echo 'HostKeyAlgorithms +ssh-rsa' | sudo tee -a /etc/ssh/sshd_config
           echo 'PubkeyAcceptedAlgorithms +ssh-rsa' | sudo tee -a /etc/ssh/sshd_config
           sudo ssh-keygen -A
           sudo /usr/sbin/sshd
