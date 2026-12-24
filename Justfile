@@ -26,6 +26,11 @@ runtime-smoke:
     docker build --tag mysecureshell-rust:local .
     sh tests/linux/test-runtime-image.sh mysecureshell-rust:local
 
+coverage:
+    mkdir -p target/coverage
+    docker build --file tests/linux/Dockerfile --target coverage --tag mysecureshell-rust-coverage .
+    docker run --rm --network none --mount "type=bind,source=$PWD/target/coverage,target=/coverage" mysecureshell-rust-coverage
+
 package-deb version output:
     cargo build --locked --release --bins
     sh packaging/rust/build-deb.sh target/release "$1" "$2"

@@ -12,3 +12,6 @@ pub mod state;
 pub mod transport;
 
 pub mod admin;
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;

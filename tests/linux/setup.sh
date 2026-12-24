@@ -7,7 +7,7 @@ test -f /.dockerenv
 test "$(id -u)" -eq 0
 test "$#" -eq 1
 binaries=$1
-repository=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+repository=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 
 sh "$repository/packaging/rust/install.sh" "$binaries" ''
 
@@ -64,6 +64,10 @@ AllowUsers test
 DisableForwarding yes
 Subsystem sftp /usr/bin/mysecureshell -c sftp-server
 CONFIG
+
+if [ -n "${MSS_TEST_PROFILE_FILE:-}" ]; then
+    printf 'SetEnv LLVM_PROFILE_FILE=%s\n' "$MSS_TEST_PROFILE_FILE" >> "$fixture/sshd_config"
+fi
 
 /usr/sbin/sshd -t -f "$fixture/sshd_config"
 /usr/sbin/sshd -E "$fixture/sshd.log" -f "$fixture/sshd_config"

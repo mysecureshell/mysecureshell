@@ -15,6 +15,9 @@ use nix::unistd::{Group, User, chown};
 use roxmltree::{Document, Node};
 use sha2::Digest;
 
+#[path = "legacy/extended.rs"]
+mod extended;
+
 const HOME: &str = "/home/test";
 const CONFIG: &str = "/etc/ssh/sftp_config";
 const HOST: &str = "127.0.0.1";
@@ -583,13 +586,26 @@ fn compare_attributes(actual: &Attributes, expected: Node<'_, '_>) -> Result<()>
 struct Client {
     child: Child,
     input: BufReader<ChildStdout>,
-    output: ChildStdin,
+    output: Option<ChildStdin>,
     version: u32,
     next_id: u32,
 }
 
 impl Client {
     fn connect(version: u32) -> Result<Self> {
+        let mut client = Self::start()?;
+        client.send(1, &version.to_be_bytes())?;
+        let mut message = client.receive()?;
+        let negotiated = message.decoder().u32()?;
+        ensure!(
+            message.kind == 2 && negotiated == version,
+            "server negotiated {negotiated}, expected {version}"
+        );
+        client.version = negotiated;
+        Ok(client)
+    }
+
+    fn start() -> Result<Self> {
         let mut child = Command::new("ssh")
             .args([
                 "-F",
@@ -618,28 +634,20 @@ impl Client {
             .spawn()?;
         let input = BufReader::new(child.stdout.take().context("missing test SSH stdout")?);
         let output = child.stdin.take().context("missing test SSH stdin")?;
-        let mut client = Self {
+        Ok(Self {
             child,
             input,
-            output,
-            version,
+            output: Some(output),
+            version: 3,
             next_id: 0,
-        };
-        client.send(1, &version.to_be_bytes())?;
-        let mut message = client.receive()?;
-        let negotiated = message.decoder().u32()?;
-        ensure!(
-            message.kind == 2 && negotiated == version,
-            "server negotiated {negotiated}, expected {version}"
-        );
-        Ok(client)
+        })
     }
 
     fn send(&mut self, kind: u8, data: &[u8]) -> Result<()> {
-        self.output
-            .write_all(&u32::try_from(data.len() + 1)?.to_be_bytes())?;
-        self.output.write_all(&[kind])?;
-        self.output.write_all(data)?;
+        let output = self.output.as_mut().context("client stdin is closed")?;
+        output.write_all(&u32::try_from(data.len() + 1)?.to_be_bytes())?;
+        output.write_all(&[kind])?;
+        output.write_all(data)?;
         Ok(())
     }
 
@@ -775,6 +783,19 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+        drop(self.output.take());
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(2) {
+            match self.child.try_wait() {
+                Ok(Some(_)) => return,
+                Ok(None) => thread::sleep(Duration::from_millis(10)),
+                Err(_) => break,
+            }
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

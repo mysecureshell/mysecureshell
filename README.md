@@ -27,6 +27,7 @@ subsystem. Run the server as the authenticated, unprivileged user on Linux with
 ```sh
 just check
 just integration
+just coverage
 ```
 
 `just check` enforces formatting, a warning-free build, and Clippy on application
@@ -38,6 +39,12 @@ Debian upgrade, and runs an OpenSSH transfer under Valgrind. It also starts the
 production image with its default command and tests transfers before and after
 YAML activation. To run only the production image checks, use `just runtime-smoke`.
 The C and Java sources are kept as compatibility references.
+
+`just coverage` runs the Rust unit tests and the Linux integration suite with LLVM
+instrumentation. The result includes the SFTP subsystem launched by OpenSSH and the
+administration binaries. Local and CI runs require at least 95% line coverage
+across the Rust production sources. Open `target/coverage/html/index.html` for the
+per-file report, or import `target/coverage/lcov.info` into a coverage tool.
 
 On Debian, build a package with `just package-deb VERSION /path/to/mysecureshell.deb`.
 The package retains the historical command paths and installs the runtime

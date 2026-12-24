@@ -38,7 +38,7 @@ pub struct Session {
     pub connected: u64,
     start_ticks: u64,
     pub phase: Phase,
-    pub path: Option<PathBuf>,
+    pub path: Option<String>,
     pub uploaded: u64,
     pub downloaded: u64,
 }
@@ -110,12 +110,13 @@ impl SessionGuard {
     pub fn update(
         &mut self,
         phase: Phase,
-        path: Option<PathBuf>,
+        path: Option<&Path>,
         uploaded: u64,
         downloaded: u64,
     ) -> Result<()> {
         self.session.phase = phase;
-        self.session.path = path;
+        // The registry is display-only, while filesystem operations retain the original bytes.
+        self.session.path = path.map(|path| path.to_string_lossy().into_owned());
         self.session.uploaded = uploaded;
         self.session.downloaded = downloaded;
         self.publish(false)
@@ -305,3 +306,6 @@ fn start_ticks(pid: i32) -> Option<u64> {
     let (_, values) = record.rsplit_once(") ")?;
     values.split_ascii_whitespace().nth(19)?.parse().ok()
 }
+
+#[cfg(test)]
+mod tests;

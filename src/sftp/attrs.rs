@@ -271,3 +271,6 @@ fn encode_ace(out: &mut Reply, mode: u32, who: &[u8]) -> io::Result<()> {
     out.u32(mask);
     out.string(who)
 }
+
+#[cfg(test)]
+mod tests;

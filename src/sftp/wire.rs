@@ -126,27 +126,4 @@ pub fn malformed() -> io::Error {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn frame_round_trip() {
-        let mut bytes = Vec::new();
-        let reply = Reply::new(101, 42);
-        reply.write(&mut bytes).unwrap();
-        let mut decoded = Vec::new();
-        assert!(read_frame(&mut bytes.as_slice(), &mut decoded).unwrap());
-        let mut packet = Packet::new(&decoded);
-        assert_eq!(packet.byte().unwrap(), 101);
-        assert_eq!(packet.u32().unwrap(), 42);
-        packet.end().unwrap();
-    }
-
-    #[test]
-    fn oversized_frame_is_rejected_before_allocation() {
-        let bytes = u32::MAX.to_be_bytes();
-        let mut payload = Vec::new();
-        assert!(read_frame(&mut bytes.as_slice(), &mut payload).is_err());
-        assert!(payload.is_empty());
-    }
-}
+mod tests;

@@ -27,6 +27,20 @@ jobs:
       - run: docker build --file tests/linux/Dockerfile --tag mysecureshell-rust-test .
       - run: docker run --rm --network none mysecureshell-rust-test
 
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --file tests/linux/Dockerfile --target coverage --tag mysecureshell-rust-coverage .
+      - run: mkdir -p target/coverage
+      - run: docker run --rm --network none --mount "type=bind,source=$PWD/target/coverage,target=/coverage" mysecureshell-rust-coverage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rust-coverage
+          path: target/coverage
+          if-no-files-found: ignore
+
   runtime-image:
     runs-on: ubuntu-latest
     steps:

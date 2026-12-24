@@ -223,3 +223,7 @@ fn print_help() {
        mysecureshell --version"
     );
 }
+
+#[cfg(test)]
+#[path = "main/tests.rs"]
+mod tests;

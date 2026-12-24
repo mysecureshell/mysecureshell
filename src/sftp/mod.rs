@@ -993,7 +993,7 @@ impl Session<'_> {
                 } else {
                     Phase::Download
                 };
-                current = (phase, Some(path.to_owned()));
+                current = (phase, Some(path.as_path()));
                 if *write {
                     break;
                 }
@@ -1273,3 +1273,6 @@ fn hash_file(id: u32, file: &File, packet: &mut Packet<'_>) -> Response<Reply> {
     reply.raw(&value);
     Ok(reply)
 }
+
+#[cfg(test)]
+mod tests;

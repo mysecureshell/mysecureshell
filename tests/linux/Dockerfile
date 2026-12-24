@@ -13,3 +13,9 @@ RUN cargo fmt --all -- --check \
 RUN mkdir /legacy && tar --exclude=target --exclude=.git -cf - . | tar -xf - -C /legacy \
     && cd /legacy && ./configure --prefix=/usr && make
 CMD ["sh", "tests/linux/run.sh"]
+
+FROM integration AS coverage
+RUN rustup component add llvm-tools && cargo install --locked --version 0.8.7 cargo-llvm-cov
+CMD ["sh", "tests/linux/coverage.sh"]
+
+FROM integration AS test

@@ -101,11 +101,7 @@ mod linux {
                         .map_or_else(|| "local".to_owned(), |ip| ip.to_string());
                     println!("PID: {}   Name: {}   IP: {peer}", session.pid, session.user);
                     println!("    Home: {}", session.home.display());
-                    let path = session
-                        .path
-                        .as_deref()
-                        .unwrap_or_else(|| Path::new("/"))
-                        .display();
+                    let path = session.path.as_deref().unwrap_or("/");
                     println!("    Status: {}    Path: {path}", session.phase.name());
                     println!("    Connected (epoch): {}", session.connected);
                     println!(

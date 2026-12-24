@@ -394,3 +394,6 @@ fn normalize<'a>(
 pub fn denied() -> io::Error {
     io::Error::from(io::ErrorKind::PermissionDenied)
 }
+
+#[cfg(test)]
+mod tests;

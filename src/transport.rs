@@ -233,3 +233,6 @@ fn configured_rate(policy: &Policy, local: Opt, global: Opt, bypass: Opt) -> (u6
     };
     (policy.number(local), global)
 }
+
+#[cfg(test)]
+mod tests;
