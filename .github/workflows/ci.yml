@@ -87,6 +87,7 @@ jobs:
           printf '%s %s\n' "$serverHost" "$host_key" > "$RUNNER_TEMP/mysecureshell_known_hosts"
 
       - name: Run integration tests
+        timeout-minutes: 5
         run: |
           cd tests
           # The runner's sudo does not support preserving the entire environment.

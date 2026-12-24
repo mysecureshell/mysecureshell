@@ -21,5 +21,6 @@ public class PacketSender extends TypesWriter
 		os.write(msglen >> 8);
 		os.write(msglen);
 		os.write(getBytes());
+		os.flush();
 	}
 }
